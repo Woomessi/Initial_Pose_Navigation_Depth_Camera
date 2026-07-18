@@ -1,0 +1,8 @@
+prefix=/home/wu/Documents/project/ROS/initial_location_ws/devel
+
+Name: neck_point_cloud_acquisition
+Description: Description of neck_point_cloud_acquisition
+Version: 0.0.0
+Cflags: 
+Libs: -L${prefix}/lib 
+Requires: roscpp std_msgs geometry_msgs sensor_msgs lwr_controllers pcl_conversions

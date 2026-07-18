@@ -1,0 +1,7 @@
+set(intrinsic_validation_SETUP_PY_SETUP_MODULE "distutils.core")
+set(intrinsic_validation_SETUP_PY_VERSION "0.1.0")
+set(intrinsic_validation_SETUP_PY_SCRIPTS "")
+set(intrinsic_validation_SETUP_PY_PACKAGES "intrinsic_validation")
+set(intrinsic_validation_SETUP_PY_PACKAGE_DIRS "src/intrinsic_validation")
+set(intrinsic_validation_SETUP_PY_MODULES "")
+set(intrinsic_validation_SETUP_PY_MODULE_DIRS "")

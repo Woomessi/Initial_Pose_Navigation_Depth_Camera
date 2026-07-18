@@ -1,0 +1,69 @@
+<launch>
+  <!-- Section 3/20/35: full eye-on-base calibration acquisition pipeline.
+
+       Brings up: the robot pose-to-TF adapter for the SELECTED moving
+       frame only, the checkerboard detector, the sample recorder/quality
+       gate, and easy_handeye's own eye-on-base backend (which performs the
+       Tsai-Lenz solve via visp_hand2eye_calibration).
+
+       After collecting 25-35 samples (see sample_recorder_node logs /
+       session directory), run finalize_calibration.py to compute and save
+       B_T_C. -->
+
+  <arg name="config_file" default="$(find extrinsic_calibration)/config/default.yaml"/>
+
+  <!-- 'end_effector' or 'tooltip' - must match config_file's
+       robot_moving_frame (section 5). Never mix the two in one run. -->
+  <arg name="robot_moving_frame" default="end_effector"/>
+
+  <arg name="robot_base_frame" default="base_link"/>
+
+  <!-- The D455 color optical frame name as ACTUALLY published by the
+       running realsense2_camera node (check the log line printed at
+       startup by checkerboard_detector_node, or `rostopic echo -n1
+       /camera/color/camera_info | grep frame_id`). easy_handeye needs
+       this as a fixed string; the rest of this package never hard-codes
+       it (section 10). -->
+  <arg name="tracking_base_frame" default="camera_color_optical_frame"/>
+
+  <arg name="namespace_prefix" default="easy_handeye"/>
+  <arg name="show_debug_window" default="true"/>
+  <arg name="start_sampling_gui" default="false" doc="easy_handeye's own rqt take_sample button; the sample_recorder_node already gates+takes samples automatically"/>
+  <arg name="start_rviz" default="true"/>
+  <arg name="rviz_config_file" default="$(find extrinsic_calibration)/rviz/extrinsic_calibration.rviz"/>
+
+  <arg name="end_effector_frame" default="calib_end_effector"/>
+  <arg name="tooltip_frame" default="calib_tooltip"/>
+  <arg name="checkerboard_frame" default="checkerboard"/>
+  <arg name="robot_effector_frame"
+       value="$(eval end_effector_frame if robot_moving_frame == 'end_effector' else tooltip_frame)"/>
+
+  <include file="$(find extrinsic_calibration)/launch/pose_to_tf.launch">
+    <arg name="config_file" value="$(arg config_file)"/>
+    <arg name="which" value="$(arg robot_moving_frame)"/>
+  </include>
+
+  <include file="$(find extrinsic_calibration)/launch/checkerboard_detector.launch">
+    <arg name="config_file" value="$(arg config_file)"/>
+    <arg name="show_debug_window" value="$(arg show_debug_window)"/>
+  </include>
+
+  <node name="sample_recorder_node" pkg="extrinsic_calibration" type="sample_recorder_node.py" output="screen">
+    <param name="config_file" value="$(arg config_file)"/>
+    <param name="easy_handeye_namespace" value="/$(arg namespace_prefix)_eye_on_base"/>
+  </node>
+
+  <include file="$(find easy_handeye)/launch/calibrate.launch">
+    <arg name="eye_on_hand" value="false"/>
+    <arg name="namespace_prefix" value="$(arg namespace_prefix)"/>
+    <arg name="freehand_robot_movement" value="true"/>
+    <arg name="robot_base_frame" value="$(arg robot_base_frame)"/>
+    <arg name="robot_effector_frame" value="$(arg robot_effector_frame)"/>
+    <arg name="tracking_base_frame" value="$(arg tracking_base_frame)"/>
+    <arg name="tracking_marker_frame" value="$(arg checkerboard_frame)"/>
+    <arg name="publish_dummy" value="true"/>
+    <arg name="start_sampling_gui" value="$(arg start_sampling_gui)"/>
+    <arg name="start_rviz" value="$(arg start_rviz)"/>
+    <arg name="rviz_config_file" value="$(arg rviz_config_file)"/>
+  </include>
+</launch>

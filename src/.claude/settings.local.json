@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//home/wu/Documents/project/ROS/kuka_ws/src/cartesian_position_node/src/**)",
+      "Bash(python2 -c ' *)",
+      "Bash(bash -c \"\nsource /opt/ros/kinetic/setup.bash\nsource /home/wu/Documents/project/ROS/kuka_ws/devel/setup.bash\nsource /home/wu/Documents/project/ROS/initial_location_ws/devel/setup.bash\necho '--- ROS_PACKAGE_PATH ---'; echo \\\\$ROS_PACKAGE_PATH | tr ':' '\\\\n'\necho '--- PYTHONPATH ---'; echo \\\\$PYTHONPATH | tr ':' '\\\\n'\necho '--- rospack find lwr_controllers ---'; rospack find lwr_controllers\necho '--- python import test ---'\npython -c \\\\\"import lwr_controllers.msg; print\\(lwr_controllers.msg.PoseRPY\\)\\\\\"\n\")"
+    ]
+  }
+}

@@ -1,0 +1,55 @@
+# Configuration for eye_in_hand_target_node.
+# All values below are the node's defaults; override any of them here or on
+# the command line / in the launch file.
+
+calibration_yaml_path: "/home/wu/extrinsic_calibration_eye_in_hand_sessions/session_20260713_161415/extrinsic_calibration_eye_in_hand_result.yaml"
+
+# Chessboard (inner-corner) geometry
+chessboard_cols: 12
+chessboard_rows: 9
+chessboard_pitch_m: 0.013
+
+# RealSense stream configuration (must be a mode supported by the connected
+# camera; the node validates this at startup and refuses to start otherwise)
+color_width: 640
+color_height: 480
+color_fps: 30
+depth_width: 640
+depth_height: 480
+depth_fps: 30
+warmup_frames: 30
+
+# Depth-window median filtering
+depth_window_size: 7
+min_valid_depth_samples: 5
+min_valid_depth_m: 0.1
+max_valid_depth_m: 2.0
+
+# Camera optical-frame identity (used to cross-check against the frame names
+# recorded in the hand-eye calibration YAML file)
+camera_color_frame_name: "camera_color_optical_frame"
+camera_depth_frame_name: "camera_depth_optical_frame"
+
+# Robot topics
+ee_pose_topic: "/cartesian_position/pose/end_effector"
+target_topic: "/ee_cartesian_target"
+ee_pose_timeout_sec: 0.5
+
+# Target definition
+base_z_offset_m: 0.3
+num_observations_avg: 1
+
+# Publication behaviour: "once" (latched, single publish) or "repeat"
+publish_mode: "once"
+publish_rate_hz: 1.0
+
+# Diagnostics / records
+visualize: true
+# Rate at which the debug preview window is refreshed / its GUI event loop
+# is pumped while idle (keeps it from being reported as unresponsive).
+visualize_rate_hz: 15.0
+# record_output_dir left unset here on purpose: $(env ...) substitution is not
+# performed for plain YAML loaded via <rosparam command="load">. The node
+# defaults to "$HOME/eye_in_hand_target_records" when this param is absent.
+# Uncomment and set an absolute path to override:
+# record_output_dir: "/home/wu/eye_in_hand_target_records"

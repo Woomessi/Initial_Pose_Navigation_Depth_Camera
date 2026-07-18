@@ -1,0 +1,12 @@
+<launch>
+  <!-- Sections 11-14: checkerboard detection, pose estimation,
+       reprojection-error gating, and C -> G TF publication. -->
+  <arg name="config_file" default="$(find extrinsic_calibration_eyeInHand)/config/default.yaml"/>
+  <arg name="show_debug_window" default="true"/>
+
+  <node name="checkerboard_detector_node" pkg="extrinsic_calibration_eyeInHand" type="checkerboard_detector_node.py"
+        output="screen">
+    <param name="config_file" value="$(arg config_file)"/>
+    <param name="show_debug_window" value="$(arg show_debug_window)"/>
+  </node>
+</launch>

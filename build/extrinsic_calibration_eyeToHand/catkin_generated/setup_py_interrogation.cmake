@@ -1,0 +1,7 @@
+set(extrinsic_calibration_SETUP_PY_SETUP_MODULE "distutils.core")
+set(extrinsic_calibration_SETUP_PY_VERSION "0.1.0")
+set(extrinsic_calibration_SETUP_PY_SCRIPTS "")
+set(extrinsic_calibration_SETUP_PY_PACKAGES "extrinsic_calibration")
+set(extrinsic_calibration_SETUP_PY_PACKAGE_DIRS "src/extrinsic_calibration")
+set(extrinsic_calibration_SETUP_PY_MODULES "")
+set(extrinsic_calibration_SETUP_PY_MODULE_DIRS "")

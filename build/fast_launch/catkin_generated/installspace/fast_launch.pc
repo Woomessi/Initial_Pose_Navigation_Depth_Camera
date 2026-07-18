@@ -1,0 +1,8 @@
+prefix=/home/wu/Documents/project/ROS/initial_location_ws/install
+
+Name: fast_launch
+Description: Description of fast_launch
+Version: 0.0.0
+Cflags: 
+Libs: -L${prefix}/lib 
+Requires: 

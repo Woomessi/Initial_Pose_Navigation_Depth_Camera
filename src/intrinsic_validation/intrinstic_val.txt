@@ -1,0 +1,1202 @@
+# Intrinsic Parameter Validation for an Intel RealSense D455
+
+## 1. System and compatibility requirements
+
+The implementation must be compatible with:
+
+* Ubuntu 16.04
+* ROS Kinetic
+* Intel RealSense D455
+* ROS1
+* The ROS1 version of `realsense2_camera`
+* OpenCV 3.x
+* `cv_bridge`
+* `sensor_msgs/Image`
+* `sensor_msgs/CameraInfo`
+
+If Python is used, assume that the computer may use Python 2.7. Do not rely on Python 3-only syntax or OpenCV 4-only functions.
+
+The RealSense ROS1 wrapper supports ROS Kinetic on Ubuntu 16.04 and publishes the D455 color image and color camera information on the standard ROS topics `/camera/color/image_raw` and `/camera/color/camera_info`.
+
+The implementation must use only mature OpenCV functions that are available in OpenCV 3.x:
+
+* Chessboard corner detection
+* Subpixel corner refinement
+* Perspective-n-Point pose estimation
+* Three-dimensional point projection
+* Optional monocular camera calibration
+
+OpenCV defines `solvePnP` as the method for estimating an object pose from corresponding three-dimensional object points and two-dimensional image points. The returned pose transforms points from the object coordinate system into the camera coordinate system.
+
+---
+
+# 2. Validation objective
+
+## Implementation requirement
+
+The program must determine whether the factory intrinsic parameters published by the D455 are sufficiently accurate for:
+
+1. Detecting a checkerboard in the color image.
+2. Estimating the checkerboard pose relative to the color camera.
+3. Performing subsequent eye-to-hand calibration.
+4. Converting image observations into geometrically consistent camera-frame measurements.
+
+The program must not overwrite or modify the D455 factory calibration.
+
+The program must only:
+
+* Read the published intrinsic parameters.
+* Collect validation images.
+* Detect checkerboard corners.
+* Estimate the checkerboard pose.
+* Reproject the checkerboard corners.
+* Calculate reprojection errors.
+* Produce a validation report.
+
+## Explanation
+
+The purpose of this procedure is not to recalibrate the camera immediately. The purpose is to test whether the factory parameters are already adequate.
+
+For a D455 used in a stable laboratory setup, retaining the factory parameters is the safer option unless the validation results show clear systematic errors.
+
+A good validation result means that the known three-dimensional checkerboard geometry can be projected into the image using the factory intrinsic parameters and that the projected corner locations closely match the observed corner locations.
+
+---
+
+# 3. Scope of the validation
+
+## Implementation requirement
+
+The mandatory validation must use:
+
+* The D455 color image.
+* The color camera intrinsic parameters.
+* A rigid checkerboard.
+* Reprojection error as the main quantitative metric.
+
+Use these ROS inputs:
+
+* Color image: `/camera/color/image_raw`
+* Color camera information: `/camera/color/camera_info`
+
+Do not use the depth image for the main color-intrinsic validation.
+
+Do not use:
+
+* `/camera/depth/image_rect_raw`
+* `/camera/aligned_depth_to_color/image_raw`
+* A point cloud
+* Robot poses
+* The eye-to-hand transformation
+
+during this validation.
+
+## Explanation
+
+The eye-to-hand calibration process estimates the checkerboard pose from the color image. Therefore, the most important intrinsic parameters at this stage are the intrinsic parameters of the D455 color camera.
+
+The D455 depth stream has its own intrinsic parameters. A checkerboard reprojection test performed in the color image does not validate the depth camera intrinsics, depth scale, or depth-to-color extrinsics.
+
+Depth validation should be treated as a separate test.
+
+The ROS1 RealSense wrapper publishes separate camera information for the color and depth streams, as well as the internal depth-to-color extrinsic relationship.
+
+---
+
+# 4. Checkerboard specification
+
+## Implementation steps
+
+Use a conventional black-and-white checkerboard.
+
+The following parameters must be configurable rather than hard-coded:
+
+* Number of inner corners along the horizontal direction.
+* Number of inner corners along the vertical direction.
+* Physical square size in metres.
+* Checkerboard frame name.
+* Minimum accepted board coverage in the image.
+* Minimum distance from the checkerboard corners to the image boundary.
+
+A practical board configuration is:
+
+* 9 inner corners horizontally.
+* 6 inner corners vertically.
+* Square size between approximately 25 mm and 35 mm.
+
+The program must interpret the pattern dimensions as the number of **inner corners**, not the number of black-and-white squares.
+
+The square size must be measured physically with a ruler or calliper. Do not rely only on the nominal print size.
+
+The checkerboard must be attached to a rigid and flat backing plate.
+
+The complete checkerboard must remain visible in every accepted image.
+
+## Explanation
+
+OpenCV represents a checkerboard pattern using the number of detectable internal corner intersections.
+
+For example, a board containing 9 by 6 inner corners normally contains 10 by 7 black-and-white squares.
+
+Confusing the number of squares with the number of inner corners will create an incorrect correspondence between the detected image points and the three-dimensional model points.
+
+The physical square size affects the estimated checkerboard translation. It does not strongly affect the pixel reprojection error, but it must still be correct because the same checkerboard will later be used for pose estimation and hand-eye calibration.
+
+The board must be flat. A flexible paper checkerboard can bend, meaning that its real corners no longer lie on the single plane assumed by the mathematical model.
+
+---
+
+# 5. Camera configuration control
+
+## Implementation steps
+
+Before collecting validation images, record the complete camera stream configuration:
+
+* Color image width.
+* Color image height.
+* Color frame rate.
+* Color image encoding.
+* Color optical frame ID.
+* Camera serial number, if available.
+* RealSense firmware version, if available.
+* RealSense ROS wrapper version, if available.
+* OpenCV version.
+* ROS distribution.
+
+The program must save the first valid `CameraInfo` message received from the color camera.
+
+It must extract and record:
+
+* Image width.
+* Image height.
+* Distortion model.
+* Intrinsic matrix `K`.
+* Distortion coefficient vector `D`.
+* Rectification matrix `R`.
+* Projection matrix `P`.
+* Message frame ID.
+
+The program must verify that:
+
+1. The image width equals the `CameraInfo` width.
+2. The image height equals the `CameraInfo` height.
+3. The intrinsic matrix contains valid nonzero focal lengths.
+4. The principal point is inside the image.
+5. The distortion coefficient vector has a valid size.
+6. The image frame and `CameraInfo` frame are geometrically consistent.
+7. The image resolution remains unchanged during the experiment.
+
+If the image resolution changes, terminate the current validation session and require a new session.
+
+## Explanation
+
+Camera intrinsic parameters are associated with a specific image geometry. The focal lengths and principal point are expressed in pixels and therefore depend on the selected image resolution and any image cropping or binning.
+
+A validation performed at one resolution must not automatically be applied to another resolution.
+
+The `CameraInfo` message contains the original intrinsic matrix, distortion coefficients, rectification matrix and projection matrix. The program must preserve all of them in the validation report rather than saving only the focal lengths.
+
+---
+
+# 6. Correct selection of the camera model
+
+## Implementation steps
+
+For `/camera/color/image_raw`, use:
+
+* The intrinsic matrix `K`.
+* The distortion vector `D`.
+* The distortion model reported in `CameraInfo`.
+
+Do not replace the published distortion coefficients with zeros.
+
+Do not use the projection matrix `P` as a direct replacement for `K` when processing the raw color image.
+
+Do not undistort the image before corner detection in the main validation pipeline.
+
+The main validation must detect corners in the original color image and pass the original `K` and `D` values to pose estimation and reprojection.
+
+An optional secondary visualisation may display an undistorted image, but it must not replace the main raw-image validation.
+
+## Explanation
+
+The raw color image and its published distortion coefficients form one consistent camera model.
+
+If the image is first undistorted and the original distortion coefficients are then applied again during pose estimation, distortion is effectively corrected twice.
+
+Conversely, setting the distortion coefficients to zero while processing a distorted image will produce increasingly large errors near the image boundaries.
+
+OpenCV’s projection function uses the three-dimensional points, object pose, intrinsic matrix and distortion coefficients to calculate their expected image positions.
+
+---
+
+# 7. Construction of the checkerboard coordinate system
+
+## Implementation steps
+
+Create one three-dimensional point for every inner checkerboard corner.
+
+Define all checkerboard points on the plane:
+
+[
+Z=0
+]
+
+Use a consistent row-major ordering.
+
+A recommended coordinate convention is:
+
+* The first detected corner is the checkerboard origin.
+* The checkerboard X-axis follows the horizontal corner direction.
+* The checkerboard Y-axis follows the vertical corner direction.
+* The checkerboard Z-axis is perpendicular to the board.
+* Adjacent points along X are separated by one measured square size.
+* Adjacent points along Y are separated by one measured square size.
+
+The number of three-dimensional points must exactly equal the number of detected image corners.
+
+Before processing the full dataset, visually verify the ordering by marking:
+
+* The first corner.
+* The last corner.
+* The assumed X direction.
+* The assumed Y direction.
+
+## Explanation
+
+Pose estimation requires a one-to-one correspondence between each known checkerboard point and each detected image corner.
+
+The absolute position of the checkerboard origin is not important for intrinsic validation. However, the ordering of the three-dimensional and two-dimensional points must be identical.
+
+An ordering error can still produce a numerical pose result, but the result and reprojection will be incorrect.
+
+---
+
+# 8. Image acquisition procedure
+
+## Implementation steps
+
+Collect between 30 and 40 accepted validation images.
+
+Do not save consecutive frames while the checkerboard is stationary. Each saved image must represent a meaningfully different checkerboard pose.
+
+The dataset must cover all of the following conditions.
+
+### Image-position coverage
+
+Capture the checkerboard:
+
+* Near the image centre.
+* Near the upper-left area.
+* Near the upper-right area.
+* Near the lower-left area.
+* Near the lower-right area.
+* Near the left image boundary.
+* Near the right image boundary.
+* Near the upper image boundary.
+* Near the lower image boundary.
+
+The checkerboard must remain fully visible.
+
+### Distance coverage
+
+Capture the board at:
+
+* A near working distance.
+* A medium working distance.
+* A far working distance.
+
+The selected distances should cover the expected camera-to-phantom distance in the actual experiment.
+
+### Orientation coverage
+
+Capture:
+
+* Nearly front-facing views.
+* Positive and negative horizontal tilts.
+* Positive and negative vertical tilts.
+* Moderate in-plane rotations.
+* Combined horizontal and vertical tilts.
+
+Avoid using only front-facing views.
+
+### Board-size coverage
+
+Include views in which the checkerboard occupies:
+
+* A large portion of the image.
+* A medium portion of the image.
+* A relatively small portion of the image.
+
+The board should still be large enough for stable corner detection.
+
+## Explanation
+
+Images taken only in the centre primarily test the focal lengths and principal area of the image. They do not adequately test lens distortion near the image boundaries.
+
+Images with different tilts help separate focal-length errors, principal-point errors and lens-distortion errors.
+
+Images at different distances help reveal whether pose estimation behaves consistently throughout the intended working volume.
+
+The objective is not to maximise the number of images. The objective is to obtain a geometrically diverse dataset.
+
+---
+
+# 9. Manual acquisition mode
+
+## Implementation steps
+
+The validation program should provide a manual capture mode.
+
+The live display must show:
+
+* The current color image.
+* Detected checkerboard corners.
+* Whether the full pattern was detected.
+* Current image resolution.
+* Number of accepted frames.
+* Number of rejected frames.
+* Basic image-quality status.
+* Approximate checkerboard coverage.
+* A message explaining why a frame cannot be accepted.
+
+The operator must deliberately trigger the saving of each validation frame.
+
+After a capture request, the program must:
+
+1. Confirm that the checkerboard was successfully detected.
+2. Confirm that all required corners were found.
+3. Refine the corners to subpixel precision.
+4. Perform image-quality checks.
+5. Check whether the pose is sufficiently different from recently saved poses.
+6. Save the frame only when all checks pass.
+
+OpenCV recommends detecting the full pattern, retaining only good images and refining detected corners to subpixel precision before calibration-related calculations.
+
+## Explanation
+
+Automatic collection at camera frame rate usually produces many nearly identical images. Such a dataset appears large but contains little geometric diversity.
+
+Manual capture allows the operator to reposition the checkerboard carefully and observe whether all parts of the image have been covered.
+
+---
+
+# 10. Checkerboard corner detection
+
+## Implementation steps
+
+For every candidate image:
+
+1. Convert the image to grayscale.
+2. Detect the complete checkerboard pattern.
+3. Reject the image if the full expected pattern is not found.
+4. Refine all detected corner positions to subpixel accuracy.
+5. Preserve the refined floating-point pixel coordinates.
+6. Draw the refined corner locations for visual inspection.
+7. Mark the first corner differently from the other corners.
+8. Save the corner coordinates together with the image timestamp.
+
+The implementation must not:
+
+* Round the corner positions to integers.
+* Accept partial patterns.
+* Mix unrefined and refined corners.
+* Reverse the point order manually without a defined rule.
+* silently accept an unexpected number of corners.
+
+## Explanation
+
+The reprojection error is measured in pixels and may be less than one pixel. Integer corner coordinates are therefore not sufficiently precise.
+
+Subpixel refinement reduces corner localisation noise and allows the validation to measure the camera model rather than the pixel quantisation error.
+
+---
+
+# 11. Image-quality rejection rules
+
+## Implementation steps
+
+Reject a candidate frame when any of the following conditions occurs:
+
+* The complete checkerboard is not found.
+* The board is partially outside the image.
+* A corner is too close to the image boundary.
+* The image is strongly motion-blurred.
+* The checkerboard is strongly overexposed.
+* The checkerboard is strongly underexposed.
+* Reflections obscure corner intersections.
+* The board occupies too little of the image.
+* The board is viewed at such an extreme angle that corner localisation becomes unstable.
+* The detected corner order appears inconsistent.
+* The image is almost identical to an already accepted frame.
+
+For each rejection, store a reason code.
+
+The final report must include counts for each rejection reason.
+
+## Explanation
+
+A large reprojection error can result from either incorrect camera parameters or poor image observations.
+
+Rejecting low-quality images reduces the risk of incorrectly concluding that the factory intrinsic parameters are inaccurate.
+
+Rejection must occur before the final metric calculation. However, rejected images and their rejection reasons should still be logged for debugging.
+
+---
+
+# 12. Dataset coverage verification
+
+## Implementation steps
+
+After acquisition, create a coverage visualisation.
+
+Divide the image into a regular grid, such as:
+
+* 4 by 3 regions, or
+* 5 by 4 regions.
+
+For each grid region, calculate:
+
+* Number of detected corners.
+* Number of checkerboard centres.
+* Mean reprojection error after pose processing.
+* Maximum reprojection error.
+
+Also create a combined image showing all detected corner positions from all accepted frames.
+
+The dataset must be considered incomplete when:
+
+* Most detected corners are concentrated in the image centre.
+* One or more image sides have almost no observations.
+* All board orientations are similar.
+* All board distances are similar.
+* The board occupies approximately the same image size in every frame.
+
+## Explanation
+
+A low global reprojection error is not meaningful when all observations come from a small central image region.
+
+Lens distortion errors are usually more visible away from the principal point. The validation therefore needs measurements distributed over the field of view.
+
+---
+
+# 13. Per-frame checkerboard pose estimation
+
+## Implementation steps
+
+For each accepted image:
+
+1. Use the known checkerboard three-dimensional points.
+2. Use the detected subpixel image points.
+3. Use the factory color-camera matrix from `CameraInfo`.
+4. Use the factory color-camera distortion coefficients.
+5. Estimate the checkerboard pose relative to the color camera.
+6. Use the mature iterative PnP method.
+7. Verify that the pose estimation reports success.
+8. Verify that the checkerboard is located in front of the camera.
+9. Reject obviously invalid pose solutions.
+10. Save the rotation and translation for diagnostic purposes.
+
+The pose estimate must transform checkerboard-frame points into the color-camera optical frame.
+
+## Explanation
+
+The pose contains six unknown values:
+
+* Three rotational components.
+* Three translational components.
+
+For each image, pose estimation determines the board pose that best explains the detected corner positions under the factory camera model.
+
+The pose is a nuisance variable in this validation. It is needed so that the known checkerboard points can be projected into the image.
+
+OpenCV specifies that the `solvePnP` output transforms points from the object coordinate system into the camera coordinate system.
+
+---
+
+# 14. Corner reprojection
+
+## Implementation steps
+
+After obtaining the checkerboard pose for one image:
+
+1. Project every three-dimensional checkerboard corner back into the color image.
+2. Use the same factory intrinsic matrix.
+3. Use the same factory distortion coefficients.
+4. Compare each projected point with its corresponding detected subpixel corner.
+5. Store the horizontal and vertical residual separately.
+6. Store the Euclidean residual magnitude.
+7. Draw both point sets on an annotated image.
+
+Use clearly distinguishable markers for:
+
+* Observed corners.
+* Reprojected corners.
+
+Also draw a short line from each observed corner to its corresponding reprojected corner.
+
+## Explanation
+
+Let the detected location of corner (j) in image (i) be:
+
+[
+(u_{ij},v_{ij})
+]
+
+Let its reprojected location be:
+
+[
+(\hat{u}*{ij},\hat{v}*{ij})
+]
+
+The horizontal residual is:
+
+[
+\Delta u_{ij}=\hat{u}*{ij}-u*{ij}
+]
+
+The vertical residual is:
+
+[
+\Delta v_{ij}=\hat{v}*{ij}-v*{ij}
+]
+
+The Euclidean reprojection error is:
+
+[
+e_{ij}
+======
+
+\sqrt{
+(\Delta u_{ij})^2+
+(\Delta v_{ij})^2
+}
+]
+
+OpenCV describes reprojection error as the difference between detected image points and the points obtained by projecting the known object points using the estimated pose and camera parameters.
+
+---
+
+# 15. Per-image error metrics
+
+## Implementation steps
+
+For every accepted image, calculate:
+
+* Number of corners.
+* Mean reprojection error.
+* Median reprojection error.
+* Root-mean-square reprojection error.
+* 95th-percentile reprojection error.
+* Maximum reprojection error.
+* Mean horizontal residual.
+* Mean vertical residual.
+* Standard deviation of horizontal residual.
+* Standard deviation of vertical residual.
+* Checkerboard centre in image coordinates.
+* Checkerboard image coverage.
+* Estimated camera-to-board distance.
+* Estimated board orientation.
+
+The per-image root-mean-square error should be calculated as:
+
+[
+\mathrm{RMSE}_i
+===============
+
+\sqrt{
+\frac{1}{N}
+\sum_{j=1}^{N}
+e_{ij}^{2}
+}
+]
+
+where (N) is the number of detected inner corners.
+
+Sort the images from lowest to highest RMSE and identify:
+
+* The five best images.
+* The five worst images.
+
+## Explanation
+
+The mean error is easy to interpret but can hide a few large corner errors.
+
+The median is robust to isolated outliers.
+
+The RMSE gives greater weight to large errors.
+
+The 95th percentile indicates how large the error is for nearly all corners while being less sensitive than the absolute maximum.
+
+The horizontal and vertical signed residuals help reveal systematic directional bias.
+
+---
+
+# 16. Global error metrics
+
+## Implementation steps
+
+Calculate global statistics over all accepted corners from all accepted images:
+
+* Total number of images.
+* Total number of corners.
+* Global mean error.
+* Global median error.
+* Global RMSE.
+* Global 95th-percentile error.
+* Global maximum error.
+* Mean signed horizontal residual.
+* Mean signed vertical residual.
+* Standard deviation of horizontal residual.
+* Standard deviation of vertical residual.
+
+The global RMSE must be calculated from all individual corner residuals, not by simply averaging the per-image RMSE values.
+
+Also calculate error statistics grouped by:
+
+* Image region.
+* Checkerboard distance.
+* Checkerboard tilt.
+* Checkerboard image size.
+* Acquisition sequence.
+
+## Explanation
+
+Grouping the error helps determine whether an apparently acceptable global value hides a systematic problem.
+
+Examples include:
+
+* High errors only near image edges.
+* High errors only at close range.
+* High errors only for strongly tilted views.
+* Increasing error over time.
+* One image quadrant consistently performing worse.
+
+---
+
+# 17. Residual-pattern analysis
+
+## Implementation steps
+
+Create a residual-vector visualisation over the image plane.
+
+For every corner observation:
+
+* Plot its observed image position.
+* Draw a scaled vector representing ((\Delta u,\Delta v)).
+
+Also calculate an average residual vector for each image-grid region.
+
+The program must explicitly check for:
+
+* Radial residual patterns.
+* Tangential or circular residual patterns.
+* Predominantly horizontal bias.
+* Predominantly vertical bias.
+* A consistent shift in one image quadrant.
+* Rapidly increasing residual magnitude near the boundaries.
+* Random isolated outliers.
+* One or more consistently poor images.
+
+## Explanation
+
+The numerical error magnitude alone does not identify the source of the problem.
+
+A radial pattern near the image edges may indicate an inaccurate radial-distortion model.
+
+A mostly uniform residual direction may indicate a principal-point or correspondence issue.
+
+Large random residuals in only a few images are more likely caused by blur, reflections, board deformation or corner-detection failure.
+
+A checkerboard point-ordering problem usually creates very large and obviously structured errors.
+
+---
+
+# 18. Qualitative undistortion inspection
+
+## Implementation steps
+
+Generate an optional undistorted version of several representative images using the factory intrinsic parameters.
+
+Select images containing:
+
+* The checkerboard near the centre.
+* The checkerboard near an image edge.
+* A front-facing board.
+* A tilted board.
+
+Display the original and undistorted images side by side.
+
+Inspect:
+
+* Checkerboard grid lines.
+* Straight edges in the background.
+* Whether the image is excessively warped.
+* Whether straight lines become more geometrically consistent.
+* Whether the undistorted image shows discontinuities or unexpected stretching.
+
+Do not use this inspection as the sole pass/fail criterion.
+
+## Explanation
+
+A visual undistortion test is useful for detecting major parameter or model mismatches.
+
+However, visual judgement is subjective. Reprojection statistics must remain the primary validation criterion.
+
+OpenCV’s calibration guidance uses straightness of edges after undistortion as a qualitative check, while reprojection error provides the quantitative measure.
+
+---
+
+# 19. Independent calibration comparison
+
+## Implementation steps
+
+As a secondary diagnostic, estimate a separate candidate intrinsic model from the checkerboard dataset.
+
+This candidate model must not be written to the D455.
+
+Divide the accepted images into:
+
+* A calibration subset containing approximately 70–80% of the images.
+* A holdout validation subset containing the remaining 20–30%.
+
+The split must preserve diversity. Both subsets should include:
+
+* Central views.
+* Edge views.
+* Near and far views.
+* Positive and negative tilts.
+
+Use the calibration subset to estimate:
+
+* Candidate focal lengths.
+* Candidate principal point.
+* Candidate distortion coefficients.
+* Per-image board poses.
+
+Then compare the candidate parameters with the factory parameters.
+
+Calculate:
+
+* Percentage difference in horizontal focal length.
+* Percentage difference in vertical focal length.
+* Pixel difference in horizontal principal point.
+* Pixel difference in vertical principal point.
+* Difference between corresponding distortion coefficients.
+
+Next, evaluate both models on the holdout images:
+
+1. Estimate the board pose using the factory model.
+2. Calculate factory-model holdout reprojection error.
+3. Estimate the board pose using the candidate model.
+4. Calculate candidate-model holdout reprojection error.
+5. Compare the holdout error distributions.
+
+## Explanation
+
+A newly estimated calibration can always fit its own calibration images relatively well. This does not prove that it is more accurate.
+
+A holdout dataset provides a more meaningful comparison because those images were not used to estimate the candidate parameters.
+
+The candidate model should replace the factory model only when it produces a clear and repeatable improvement on independent images and when the dataset has adequate geometric coverage.
+
+The default outcome should remain “retain factory calibration.”
+
+---
+
+# 20. Recommended engineering acceptance criteria
+
+## Implementation steps
+
+Use three result levels:
+
+* Pass
+* Warning
+* Fail
+
+The following values may be used as initial project-level criteria. They are engineering criteria for this laboratory workflow, not manufacturer specifications.
+
+### Pass
+
+A result may be classified as Pass when:
+
+* At least 25 geometrically diverse images are accepted.
+* The checkerboard covers the centre and all major image regions.
+* Global RMSE is no greater than approximately 0.8 pixels.
+* Global 95th-percentile error is no greater than approximately 1.5 pixels.
+* Most individual images have RMSE below approximately 1 pixel.
+* There is no strong systematic residual pattern.
+* There is no clear increase in error toward one specific side.
+* The worst frames can be explained by image quality rather than a general camera-model failure.
+* The independently estimated model does not provide a substantial holdout improvement.
+
+### Warning
+
+A result should be classified as Warning when:
+
+* Global RMSE is approximately 0.8–1.2 pixels.
+* Edge-region errors are noticeably larger than centre-region errors.
+* A small number of frames have high errors.
+* Dataset coverage is incomplete.
+* Candidate and factory parameters differ noticeably.
+* The candidate model improves holdout error slightly but not decisively.
+* Results change significantly when a few images are removed.
+
+### Fail
+
+A result should be classified as Fail when:
+
+* Global RMSE is consistently greater than approximately 1.2 pixels.
+* Many images exceed approximately 1.5 pixels RMSE.
+* Residual vectors show a strong systematic pattern.
+* One image region is consistently inaccurate.
+* Results cannot be repeated with a second independently collected dataset.
+* The camera matrix or image resolution is inconsistent.
+* The distortion model is used incorrectly.
+* The candidate model produces a large, repeatable holdout improvement.
+* Undistortion produces obviously incorrect geometry.
+
+## Explanation
+
+There is no single universal reprojection threshold that guarantees suitability for every robotic application.
+
+The acceptable value depends on:
+
+* Image resolution.
+* Checkerboard quality.
+* Corner localisation accuracy.
+* Camera-to-object distance.
+* Required robot positioning accuracy.
+* Depth uncertainty.
+* Hand-eye calibration quality.
+
+The listed thresholds are reasonable starting points for deciding whether the factory color-camera intrinsics are adequate for checkerboard pose estimation.
+
+A result near a threshold should be confirmed with a second dataset rather than accepted or rejected solely from one run.
+
+---
+
+# 21. Repeatability test
+
+## Implementation steps
+
+After completing the first validation dataset:
+
+1. Stop the validation program.
+2. Restart the camera node.
+3. Leave the camera mechanically fixed.
+4. Collect a second independent dataset.
+5. Use different checkerboard poses.
+6. Repeat the full analysis.
+7. Compare both reports.
+
+Compare:
+
+* Global RMSE.
+* Median error.
+* 95th-percentile error.
+* Spatial residual pattern.
+* Factory-versus-candidate comparison.
+* Worst-performing image regions.
+
+The validation should be accepted only when both datasets lead to the same general conclusion.
+
+## Explanation
+
+A single dataset can be affected by:
+
+* Accidental blur.
+* Repeated poses.
+* Poor edge coverage.
+* Temporary exposure conditions.
+* A slightly bent board.
+* Operator bias.
+
+Repeatability is more important than achieving an unusually low error in one dataset.
+
+---
+
+# 22. Required saved data
+
+## Implementation steps
+
+The program must create a separate output directory for each validation session.
+
+Save the following information:
+
+### Session information
+
+* Session date and time.
+* Camera serial number.
+* Image resolution.
+* Frame rate.
+* ROS version.
+* OpenCV version.
+* RealSense wrapper version, when available.
+* Firmware version, when available.
+* Checkerboard dimensions.
+* Measured square size.
+
+### Camera parameters
+
+* Full `CameraInfo` content.
+* Intrinsic matrix.
+* Distortion coefficients.
+* Distortion model.
+* Rectification matrix.
+* Projection matrix.
+* Frame ID.
+
+### Per-frame data
+
+* Original image.
+* Annotated image.
+* Timestamp.
+* Detected subpixel corner coordinates.
+* Reprojected corner coordinates.
+* Residual vectors.
+* Estimated checkerboard pose.
+* Per-image error statistics.
+* Image-quality measurements.
+* Acceptance or rejection status.
+* Rejection reason, if rejected.
+
+### Summary data
+
+* Global statistics.
+* Regional statistics.
+* Distance-grouped statistics.
+* Orientation-grouped statistics.
+* Dataset coverage image.
+* Residual-vector image.
+* Error histograms.
+* Ranked list of images.
+* Final Pass, Warning or Fail result.
+
+Use simple, portable output formats such as:
+
+* CSV for numerical tables.
+* YAML or JSON for configuration and summaries.
+* PNG for visualisations.
+* Plain text for the final human-readable report.
+
+## Explanation
+
+Saving the complete dataset makes it possible to reproduce the result and diagnose problems without reconnecting the camera.
+
+It also provides a permanent record of which intrinsic parameters were used for the subsequent eye-to-hand calibration.
+
+---
+
+# 23. Required program structure
+
+## Implementation steps
+
+Organise the program into logically separate components.
+
+### ROS input component
+
+Responsible for:
+
+* Receiving the color image.
+* Receiving `CameraInfo`.
+* Confirming image and calibration consistency.
+* Converting the ROS image into an OpenCV-compatible image.
+
+### Checkerboard detector
+
+Responsible for:
+
+* Detecting the complete pattern.
+* Refining corner positions.
+* Verifying corner count.
+* Verifying corner ordering.
+* Calculating board coverage.
+
+### Image-quality evaluator
+
+Responsible for:
+
+* Blur checking.
+* Exposure checking.
+* Boundary checking.
+* Board-size checking.
+* Duplicate-pose checking.
+
+### Dataset manager
+
+Responsible for:
+
+* Manual frame acceptance.
+* Saving accepted and rejected frames.
+* Tracking image-region coverage.
+* Tracking pose diversity.
+
+### Pose and reprojection evaluator
+
+Responsible for:
+
+* Estimating the checkerboard pose.
+* Reprojecting three-dimensional corners.
+* Calculating per-corner residuals.
+* Calculating per-image statistics.
+
+### Global analysis component
+
+Responsible for:
+
+* Global statistics.
+* Regional statistics.
+* Error distributions.
+* Residual-vector analysis.
+* Dataset completeness checks.
+
+### Optional independent calibration component
+
+Responsible for:
+
+* Training/holdout dataset division.
+* Candidate intrinsic estimation.
+* Factory-versus-candidate comparison.
+* Holdout evaluation.
+
+### Report generator
+
+Responsible for:
+
+* Saving all output files.
+* Creating visual summaries.
+* Producing the Pass, Warning or Fail result.
+* Listing the reasons behind the result.
+
+## Explanation
+
+Separating the program into components makes debugging easier.
+
+For example, a high reprojection error can be investigated independently in:
+
+* ROS topic handling.
+* Camera parameter interpretation.
+* Corner detection.
+* Checkerboard model construction.
+* Pose estimation.
+* Reprojection.
+* Statistical analysis.
+
+---
+
+# 24. Mandatory consistency checks
+
+## Implementation steps
+
+Before accepting any final result, verify all of the following:
+
+1. The image resolution matches `CameraInfo`.
+2. The checkerboard dimensions mean inner corners.
+3. The square size is expressed in metres.
+4. The three-dimensional and two-dimensional point orders match.
+5. The raw image uses `K` and `D`.
+6. Distortion is not corrected twice.
+7. Subpixel corners are used.
+8. The complete checkerboard is visible.
+9. The checkerboard is flat.
+10. The dataset covers the image boundaries.
+11. The dataset includes multiple orientations.
+12. The dataset includes multiple distances.
+13. The global metric is calculated from all corners.
+14. Signed horizontal and vertical residuals are retained.
+15. Annotated images have been manually inspected.
+16. A second independent dataset gives a similar conclusion.
+17. No factory parameters have been written or modified.
+
+## Explanation
+
+Most failed intrinsic-validation implementations are caused by data-model inconsistencies rather than a genuinely miscalibrated camera.
+
+The most common errors are:
+
+* Using the wrong image topic.
+* Using camera information from another stream.
+* Mixing raw and rectified image models.
+* Reversing checkerboard rows and columns.
+* Using the number of squares instead of inner corners.
+* Using integer corner positions.
+* Collecting many nearly identical central images.
+* Averaging error metrics incorrectly.
+
+---
+
+# 25. Final decision logic
+
+## Implementation steps
+
+The final report must answer the following questions explicitly:
+
+1. Which image stream was validated?
+2. Which intrinsic parameters were tested?
+3. Which resolution was used?
+4. How many images were accepted?
+5. Was the full field of view adequately covered?
+6. What was the global RMSE?
+7. What was the 95th-percentile error?
+8. Were systematic residual patterns observed?
+9. Were edge errors significantly worse than centre errors?
+10. Did an independently estimated model improve holdout performance?
+11. Were the results repeatable?
+12. Should the factory parameters be retained?
+
+The normal final conclusion should be one of the following.
+
+### Factory parameters accepted
+
+Use this conclusion when the reprojection error is low, spatially consistent and repeatable.
+
+Proceed to eye-to-hand calibration using the published D455 color-camera intrinsics.
+
+### Factory parameters provisionally accepted
+
+Use this conclusion when the result is usable but the dataset or spatial coverage is incomplete.
+
+Repeat the validation before final hand-eye calibration.
+
+### Factory parameters rejected
+
+Use this conclusion only when systematic, repeatable errors remain after ruling out:
+
+* Checkerboard deformation.
+* Incorrect board dimensions.
+* Incorrect image topic.
+* Incorrect `CameraInfo`.
+* Resolution mismatch.
+* Corner detection errors.
+* Raw-versus-rectified image confusion.
+* Poor dataset coverage.
+
+Do not immediately overwrite the D455 calibration. Save the evidence and perform a separate, controlled recalibration procedure.
+
+---
+
+# 26. Expected final output
+
+The program should produce a final summary similar in structure to:
+
+* Camera: Intel RealSense D455
+* Stream: color
+* ROS image topic: `/camera/color/image_raw`
+* ROS camera information topic: `/camera/color/camera_info`
+* Resolution: recorded from the active stream
+* Checkerboard: recorded inner-corner dimensions and square size
+* Accepted images: number
+* Rejected images: number
+* Global mean reprojection error: pixels
+* Global median reprojection error: pixels
+* Global RMSE: pixels
+* Global 95th-percentile error: pixels
+* Maximum error: pixels
+* Centre-region RMSE: pixels
+* Edge-region RMSE: pixels
+* Systematic residual pattern: yes or no
+* Repeatability confirmed: yes or no
+* Candidate calibration improvement: none, small or significant
+* Final result: Pass, Warning or Fail
+* Recommendation: retain or investigate factory intrinsics

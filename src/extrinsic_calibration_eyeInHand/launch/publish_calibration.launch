@@ -1,0 +1,23 @@
+<launch>
+  <!-- Section 31: publishes the saved H_T_C as the ONLY static TF edge
+       between the robot's selected hand frame and the D455 color optical
+       frame (H -> C).
+
+       Unlike the eye-to-hand package's publish_calibration.launch, this
+       does NOT publish anything between the robot base and the camera;
+       B -> C is not static here (the camera moves with the robot). The
+       (dynamic) B -> H edge must already be published elsewhere in normal
+       operation, e.g. by the robot driver / robot_state_publisher (or, for
+       calibration-time verification only, by this package's own
+       pose_to_tf.launch); TF then composes B -> H -> C automatically.
+
+       Do not run this alongside calibrate_eye_in_hand.launch's
+       publish_dummy TF, and do not run easy_handeye's own publish.launch
+       at the same time - exactly one node may publish the H -> C edge. -->
+  <arg name="calibration_file" doc="path to extrinsic_calibration_eye_in_hand_result.yaml written by finalize_calibration.py"/>
+
+  <node name="static_calibration_publisher_node" pkg="extrinsic_calibration_eyeInHand"
+        type="static_calibration_publisher_node.py" output="screen">
+    <param name="calibration_file" value="$(arg calibration_file)"/>
+  </node>
+</launch>

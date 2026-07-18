@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>neck_point_cloud_acquisition</name>
+  <version>0.0.0</version>
+  <description>
+    Module 1: RealSense neck-surface point-cloud acquisition and freezing.
+    Acquires depth (and optionally color) frames from an eye-in-hand
+    RealSense camera, transforms the resulting point cloud into the robot
+    base frame using the current end-effector pose and a stored hand-eye
+    calibration, preprocesses it (workspace crop, voxel downsampling,
+    outlier removal), and publishes a single frozen point cloud on
+    /neck_point_cloud_frozen for manual three-point selection (Module 2)
+    and visualization (Module 3). Performs no RViz-click handling, no
+    normal/direction estimation, no probe-pose computation, and never
+    publishes a robot motion target.
+  </description>
+
+  <maintainer email="u4267050275@gmail.com">wu</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <build_depend>roscpp</build_depend>
+  <build_depend>std_msgs</build_depend>
+  <build_depend>geometry_msgs</build_depend>
+  <build_depend>sensor_msgs</build_depend>
+  <build_depend>lwr_controllers</build_depend>
+  <build_depend>pcl_conversions</build_depend>
+
+  <exec_depend>roscpp</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>lwr_controllers</exec_depend>
+  <exec_depend>pcl_conversions</exec_depend>
+</package>

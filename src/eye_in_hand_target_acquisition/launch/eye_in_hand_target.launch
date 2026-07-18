@@ -1,0 +1,20 @@
+<launch>
+  <!--
+    Starts the eye-in-hand chessboard target-acquisition node.
+
+    Requires (started separately, see task's expected end-to-end sequence):
+      * the robot pose publisher (/cartesian_position/pose/end_effector)
+      * ultrasound_traj_cartesian_node (consumes /ee_cartesian_target)
+
+    Trigger acquisition once the chessboard is in view and the robot is
+    stationary:
+      rosservice call /eye_in_hand_target_node/acquire
+
+    Reset (clear a latched target without moving the robot):
+      rosservice call /eye_in_hand_target_node/reset
+  -->
+  <node name="eye_in_hand_target_node" pkg="eye_in_hand_target_acquisition"
+        type="eye_in_hand_target_node" output="screen">
+    <rosparam file="$(find eye_in_hand_target_acquisition)/config/params.yaml" command="load" />
+  </node>
+</launch>

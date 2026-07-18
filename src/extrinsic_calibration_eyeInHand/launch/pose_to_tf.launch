@@ -1,0 +1,25 @@
+<launch>
+  <!-- Section 7: robot pose-to-TF adapter(s).
+
+       which:=end_effector   -> publishes only B -> E
+       which:=tooltip        -> publishes only B -> T
+       which:=both           -> publishes both (useful for section 5/6
+                                 verification; do NOT feed both into a
+                                 single easy_handeye calibration run) -->
+  <arg name="config_file" default="$(find extrinsic_calibration_eyeInHand)/config/default.yaml"/>
+  <arg name="which" default="end_effector"/>
+
+  <node if="$(eval which in ('end_effector', 'both'))"
+        name="pose_to_tf_end_effector" pkg="extrinsic_calibration_eyeInHand" type="pose_to_tf_node.py"
+        output="screen">
+    <param name="config_file" value="$(arg config_file)"/>
+    <param name="which" value="end_effector"/>
+  </node>
+
+  <node if="$(eval which in ('tooltip', 'both'))"
+        name="pose_to_tf_tooltip" pkg="extrinsic_calibration_eyeInHand" type="pose_to_tf_node.py"
+        output="screen">
+    <param name="config_file" value="$(arg config_file)"/>
+    <param name="which" value="tooltip"/>
+  </node>
+</launch>

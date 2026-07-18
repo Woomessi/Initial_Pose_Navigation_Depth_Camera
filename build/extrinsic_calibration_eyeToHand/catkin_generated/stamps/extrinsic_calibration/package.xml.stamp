@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>extrinsic_calibration</name>
+  <version>0.1.0</version>
+  <description>
+    Eye-to-hand (eye-on-base) extrinsic calibration between the robot base
+    frame and the Intel RealSense D455 color optical frame, built around
+    easy_handeye. Provides the robot pose-to-TF adapter, checkerboard
+    detector/pose-estimator, sample-quality gating, holdout validation,
+    repeatability/ee-vs-tooltip comparison, and the static result publisher
+    described in extrinsic_val.txt.
+  </description>
+  <maintainer email="u4267050275@gmail.com">user</maintainer>
+  <license>BSD</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <build_depend>rospy</build_depend>
+  <build_depend>sensor_msgs</build_depend>
+  <build_depend>geometry_msgs</build_depend>
+  <build_depend>tf2_ros</build_depend>
+  <build_depend>cv_bridge</build_depend>
+
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>tf</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>tf2_geometry_msgs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>python-opencv</exec_depend>
+  <exec_depend>python-numpy</exec_depend>
+  <exec_depend>python-yaml</exec_depend>
+  <exec_depend>realsense2_camera</exec_depend>
+  <exec_depend>easy_handeye</exec_depend>
+  <exec_depend>easy_handeye_msgs</exec_depend>
+  <exec_depend>rqt_easy_handeye</exec_depend>
+  <exec_depend>visp_hand2eye_calibration</exec_depend>
+
+  <export>
+  </export>
+</package>

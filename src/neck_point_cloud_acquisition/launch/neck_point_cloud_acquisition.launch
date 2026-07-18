@@ -1,0 +1,24 @@
+<launch>
+  <!--
+    Module 1: RealSense neck point-cloud acquisition and freezing.
+
+    Requires (started separately):
+      * the robot pose publisher (/cartesian_position/pose/end_effector)
+      * a RealSense camera connected via librealsense2
+
+    Trigger a capture once the robot is at the observation pose and
+    stationary:
+      rostopic pub -1 /neck_point_cloud/capture std_msgs/Empty
+
+    Reset (discard the frozen cloud without triggering a new capture):
+      rostopic pub -1 /neck_point_cloud/reset std_msgs/Empty
+
+    Watch progress:
+      rostopic echo /neck_point_cloud/state
+      rostopic echo /neck_point_cloud/capture_result
+  -->
+  <node name="neck_point_cloud_acquisition_node" pkg="neck_point_cloud_acquisition"
+        type="neck_point_cloud_acquisition_node" output="screen">
+    <rosparam file="$(find neck_point_cloud_acquisition)/config/params.yaml" command="load" />
+  </node>
+</launch>

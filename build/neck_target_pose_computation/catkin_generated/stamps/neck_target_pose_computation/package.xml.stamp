@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>neck_target_pose_computation</name>
+  <version>0.0.0</version>
+  <description>
+    Module 2: three-point interaction and target pose computation. Consumes
+    the frozen neck point cloud and frozen camera pose from Module 1 plus
+    three ordered /clicked_point selections (target, head-side, foot-side),
+    fits a local surface plane, orients the outward normal, projects the
+    head-to-foot direction into the tangent plane, constructs a right-handed
+    ultrasound probe coordinate system, applies a safe pre-contact offset,
+    and converts the result into a candidate robot flange pose using a
+    fixed probe tool calibration. Once a candidate passes validation, it is
+    converted to lwr_controllers/PoseRPY and published directly, exactly
+    once, to /ee_cartesian_target for ultrasound_traj_cartesian_node to
+    execute.
+  </description>
+
+  <maintainer email="u4267050275@gmail.com">wu</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <build_depend>roscpp</build_depend>
+  <build_depend>std_msgs</build_depend>
+  <build_depend>geometry_msgs</build_depend>
+  <build_depend>sensor_msgs</build_depend>
+  <build_depend>pcl_conversions</build_depend>
+  <build_depend>tf2_ros</build_depend>
+  <build_depend>lwr_controllers</build_depend>
+
+  <exec_depend>roscpp</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>pcl_conversions</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>lwr_controllers</exec_depend>
+  <exec_depend>rviz</exec_depend>
+</package>

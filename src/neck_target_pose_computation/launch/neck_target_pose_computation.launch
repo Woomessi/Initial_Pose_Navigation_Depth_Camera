@@ -1,0 +1,50 @@
+<launch>
+  <!--
+    Module 2: three-point interaction and target pose computation.
+
+    Requires (started separately):
+      * Module 1 (neck_point_cloud_acquisition), FROZEN with a captured cloud
+
+    RViz is launched automatically (set rviz:=false to skip it, e.g. if you
+    already have your own RViz instance running), pre-configured with
+    Fixed Frame = lwr_base_link, a display of /neck_point_cloud_frozen, and
+    the "Publish Point" tool wired to /clicked_point.
+
+    Click order: target point, then head-side point, then foot-side point.
+
+    Once a candidate passes all validation, its flange pose is converted to
+    lwr_controllers/PoseRPY and held pending confirmation. Send:
+      rostopic pub -1 /neck_target_pose/confirm std_msgs/Empty
+    to publish it, exactly once, to /ee_cartesian_target for
+    ultrasound_traj_cartesian_node to execute. There is no separate
+    operator-confirmation node; this is a single-step gate inside Module 2.
+
+    Reset the current selection (keeps the frozen cloud):
+      rostopic pub -1 /neck_target_selection/reset std_msgs/Empty
+
+    Watch progress:
+      rostopic echo /neck_target_pose/state
+      rostopic echo /neck_target_pose/result
+
+    A live "probe_tip" TF frame is also published, attached to the real
+    flange link (lwr_7_link) and offset by probe_tool_length_m. This is
+    NOT the URDF's separate tool/tool_ee/tcp chain (which is unrelated and
+    purely cosmetic, see README); it tracks the robot live and always
+    matches this package's own probe_tool_length_m parameter, since both
+    nodes below load the same config/params.yaml.
+  -->
+  <arg name="rviz" default="true" />
+
+  <node name="neck_target_pose_computation_node" pkg="neck_target_pose_computation"
+        type="neck_target_pose_computation_node" output="screen">
+    <rosparam file="$(find neck_target_pose_computation)/config/params.yaml" command="load" />
+  </node>
+
+  <node name="probe_tip_tf_broadcaster" pkg="neck_target_pose_computation"
+        type="probe_tip_tf_broadcaster" output="screen">
+    <rosparam file="$(find neck_target_pose_computation)/config/params.yaml" command="load" />
+  </node>
+
+  <node name="rviz" pkg="rviz" type="rviz" if="$(arg rviz)"
+        args="-d $(find neck_target_pose_computation)/rviz/neck_target_pose_computation.rviz" />
+</launch>

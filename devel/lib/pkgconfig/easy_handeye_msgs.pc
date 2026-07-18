@@ -1,0 +1,8 @@
+prefix=/home/wu/Documents/project/ROS/initial_location_ws/devel
+
+Name: easy_handeye_msgs
+Description: Description of easy_handeye_msgs
+Version: 0.3.1
+Cflags: -I/home/wu/Documents/project/ROS/initial_location_ws/devel/include
+Libs: -L${prefix}/lib 
+Requires: message_runtime std_msgs geometry_msgs

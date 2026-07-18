@@ -1,0 +1,2 @@
+ddynamic_reconfigure:easy_handeye/easy_handeye:easy_handeye/easy_handeye_msgs:easy_handeye/rqt_easy_handeye:extrinsic_calibration_eyeInHand:extrinsic_calibration_eyeToHand:eye_in_hand_target_acquisition:fast_launch:intrinsic_validation:neck_point_cloud_acquisition:neck_target_pose_computation:realsense-ros/realsense2_camera:realsense-ros/realsense2_description
+-DCATKIN_DEVEL_PREFIX=/home/wu/Documents/project/ROS/initial_location_ws/devel -DCMAKE_INSTALL_PREFIX=/home/wu/Documents/project/ROS/initial_location_ws/install -G Unix Makefiles

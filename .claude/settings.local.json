@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rostopic list *)",
+      "Bash(rosnode list *)",
+      "Bash(rosservice list *)",
+      "Bash(timeout 25 gdb -batch -ex run -ex bt --args python /opt/ros/kinetic/lib/camera_calibration/cameracalibrator.py --size 12x9 --square 0.013 image:=/camera/color/image_raw camera:=/camera/color)",
+      "Bash(ulimit -c unlimited)",
+      "Read(//tmp/**)",
+      "Bash(rm -f core core.*)",
+      "Read(//proc/sys/kernel/**)",
+      "Bash(timeout 20 python /opt/ros/kinetic/lib/camera_calibration/cameracalibrator.py --size 12x9 --square 0.013 image:=/camera/color/image_raw camera:=/camera/color)",
+      "Bash(echo \"EXIT CODE: $?\")",
+      "Bash(python3 -c \"import cv2; print\\('opencv version:', cv2.__version__\\); print\\(cv2.getBuildInformation\\(\\)\\)\")",
+      "Bash(dpkg -l)",
+      "Bash(rosversion -d)",
+      "Bash(apt list *)",
+      "Bash(timeout 5 curl -sI https://github.com)",
+      "Bash(echo \"exit:$?\")",
+      "Bash(timeout 15 git ls-remote --heads https://github.com/IFL-CAMP/easy_handeye.git)",
+      "Bash(timeout 15 git ls-remote --tags https://github.com/IFL-CAMP/easy_handeye.git)",
+      "Bash(apt-cache search *)",
+      "Bash(apt-cache policy *)",
+      "Read(//etc/apt/sources.list.d/**)",
+      "Bash(sudo -n true)",
+      "Bash(xargs -I{} sh -c 'echo ---{}---; cat {}')",
+      "Read(//home/wu/Documents/project/ROS/kuka_ws/**)",
+      "Read(//home/wu/Documents/project/ROS/kuka_ws/devel/lib/python2.7/dist-packages/**)",
+      "Bash(bash -c 'source /home/wu/Documents/project/ROS/initial_location_ws/src/extrinsic_calibration/env.sh 2>&1; echo PYTHONPATH=$PYTHONPATH; python2 -c '\\\\''from lwr_controllers.msg import PoseRPY; print\\(\"OK\"\\)'\\\\'' 2>&1')"
+    ]
+  }
+}

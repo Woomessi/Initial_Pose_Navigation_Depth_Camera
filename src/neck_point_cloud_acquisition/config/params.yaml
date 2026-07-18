@@ -1,0 +1,88 @@
+# Configuration for neck_point_cloud_acquisition_node (Module 1).
+# All values below are the node's defaults; override any of them here or on
+# the command line / in the launch file. Units: metres and radians unless
+# noted otherwise.
+
+# ── Calibration and frame parameters ────────────────────────────────────
+hand_eye_calibration_file: "/home/wu/extrinsic_calibration_eye_in_hand_sessions/session_20260713_161415/extrinsic_calibration_eye_in_hand_result.yaml"
+
+# IMPORTANT: verified against the live TF tree on this machine (roscore +
+# Gazebo sim running): the true root frame is "lwr_base_link" (parent
+# "world"), NOT "base_link" or "base" as a generic guess (or the calibration
+# file's own "base_link" label, which is a synthetic name assigned at
+# calibration time, not the URDF's frame). Re-verify with
+# `rosrun tf tf_echo lwr_base_link <ee_frame>` if the robot description
+# changes.
+base_frame_id: "lwr_base_link"
+
+# The hand-eye calibration on this machine is expressed in the RealSense
+# color optical frame (H_T_C's child_frame == "camera_color_optical_frame"),
+# not the depth optical frame. Module 1 therefore always aligns depth to
+# color internally and deprojects with color intrinsics, regardless of
+# enable_color below. This must match the calibration file's recorded
+# color_optical_frame field or the node refuses to start.
+camera_frame_id: "camera_color_optical_frame"
+
+# Reject the calibration if the hand-mounted camera's translation magnitude
+# exceeds this (guards against a corrupted/misidentified transform).
+max_calibration_translation_m: 1.0
+
+# ── RealSense parameters ─────────────────────────────────────────────────
+# 640x480@30 Z16/RGB8 confirmed supported on the connected camera
+# (Intel RealSense D435, verified via rs-enumerate-devices on this machine).
+depth_width: 640
+depth_height: 480
+depth_fps: 30
+enable_color: true
+color_width: 640
+color_height: 480
+color_fps: 30
+minimum_depth: 0.1
+maximum_depth: 1.0
+
+# ── Multi-frame acquisition parameters ───────────────────────────────────
+capture_frame_count: 20
+capture_timeout: 15.0
+minimum_valid_frame_count: 10
+
+# ── Robot stationarity parameters ────────────────────────────────────────
+maximum_translation_change: 0.0015   # 1.5 mm
+maximum_rotation_change: 0.0131      # ~0.75 deg, in radians
+robot_pose_timeout: 0.5              # seconds
+
+# ── Point-cloud filtering parameters ─────────────────────────────────────
+# Placeholder workspace box (metres, in base_frame_id). MUST be tuned to the
+# real observation pose and phantom location -- use the debug cloud
+# (/neck_point_cloud_debug) in RViz to pick real bounds before relying on
+# the cropped output.
+workspace_min_x: -1.0
+workspace_max_x: 1.0
+workspace_min_y: -1.0
+workspace_max_y: 1.0
+workspace_min_z: -0.2
+workspace_max_z: 1.5
+
+voxel_leaf_size: 0.003   # 3 mm
+
+# "statistical" (outlier_mean_k / outlier_stddev_mul) or
+# "radius" (outlier_radius / outlier_min_neighbors)
+outlier_filter_type: "statistical"
+outlier_mean_k: 50
+outlier_stddev_mul: 1.0
+outlier_radius: 0.01
+outlier_min_neighbors: 5
+
+minimum_output_point_count: 500
+
+# ── Publication parameters ───────────────────────────────────────────────
+frozen_cloud_topic: "/neck_point_cloud_frozen"
+state_topic: "/neck_point_cloud/state"
+capture_result_topic: "/neck_point_cloud/capture_result"
+camera_pose_topic: "/realsense_pose_in_base"
+publish_debug_cloud: true
+debug_cloud_topic: "/neck_point_cloud_debug"
+
+# ── Robot / command interface topics ─────────────────────────────────────
+ee_pose_topic: "/cartesian_position/pose/end_effector"
+capture_topic: "/neck_point_cloud/capture"
+reset_topic: "/neck_point_cloud/reset"

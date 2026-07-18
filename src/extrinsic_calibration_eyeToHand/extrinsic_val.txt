@@ -1,0 +1,1440 @@
+# Eye-to-Hand Extrinsic Calibration Specification
+
+## 1. System configuration
+
+The implementation must target the following system:
+
+* Ubuntu 16.04
+* ROS Kinetic
+* ROS1
+* Intel RealSense D455
+* RealSense ROS1 wrapper
+* OpenCV 3.x
+* `easy_handeye`
+* A 12 × 9 checkerboard
+* Checkerboard pitch: 13 mm
+* Robot end-effector pose topic: `/cartesian_position/pose/end_effector`
+* Robot tooltip pose topic: `/cartesian_position/pose/tooltip`
+
+The RealSense ROS1 wrapper supports ROS Kinetic and publishes the D455 color image and camera information through `/camera/color/image_raw` and `/camera/color/camera_info`.
+
+Use the color camera for checkerboard detection. Depth data is not required for hand-eye calibration.
+
+---
+
+# 2. Calibration objective
+
+## Implementation requirement
+
+The program must estimate the fixed transformation between the robot base coordinate frame and the D455 color optical coordinate frame.
+
+Define:
+
+* (B): robot base frame
+* (E): robot end-effector frame
+* (T): robot tooltip frame
+* (C): D455 color optical frame
+* (G): checkerboard frame
+
+The required calibration result is:
+
+[
+{}^{B}T_{C}
+]
+
+This transformation converts a three-dimensional point expressed in the D455 color optical frame into the robot base frame:
+
+[
+P_B = {}^{B}T_C P_C
+]
+
+This is an eye-to-hand configuration because:
+
+* The D455 is fixed outside the robot.
+* The camera does not move during calibration.
+* The checkerboard is rigidly attached to the robot.
+* The robot moves the checkerboard through different poses.
+
+In `easy_handeye`, this configuration is called **eye-on-base**. The package supports eye-on-base calibration, obtains robot and tracking poses from TF, computes the calibration, saves it, and can later publish the result as a TF transform.
+
+---
+
+# 3. Recommended calibration architecture
+
+## Implementation steps
+
+Create the following logical components:
+
+1. RealSense color-camera node.
+2. Robot pose-to-TF adapter.
+3. Checkerboard detection and pose-estimation node.
+4. Calibration sample-quality monitor.
+5. `easy_handeye` eye-on-base calibrator.
+6. Calibration validation node.
+7. Calibration-result publisher.
+
+The resulting TF relationships during calibration must be:
+
+[
+B \rightarrow E
+]
+
+or, when the tooltip is selected:
+
+[
+B \rightarrow T
+]
+
+and:
+
+[
+C \rightarrow G
+]
+
+The calibration software will use these time-varying transformations to estimate the fixed relationship:
+
+[
+B \rightarrow C
+]
+
+## Explanation
+
+`easy_handeye` expects its robot and visual tracking inputs as TF transformations, not as arbitrary ROS pose topics. Therefore, the robot pose topics must first be converted into correctly directed TF transformations.
+
+The checkerboard detector must similarly convert the estimated checkerboard pose into a TF transformation from the D455 color optical frame to the checkerboard frame.
+
+---
+
+# 4. Coordinate-frame convention
+
+## Implementation steps
+
+Use the following internal notation consistently:
+
+[
+{}^{A}T_B
+]
+
+means the pose of frame (B), expressed in frame (A).
+
+It transforms coordinates from frame (B) to frame (A):
+
+[
+P_A = {}^{A}T_B P_B
+]
+
+Therefore:
+
+* ({}^{B}T_E) is the end-effector pose expressed in the robot base frame.
+* ({}^{B}T_T) is the tooltip pose expressed in the robot base frame.
+* ({}^{C}T_G) is the checkerboard pose expressed in the color camera frame.
+* ({}^{B}T_C) is the required camera extrinsic calibration.
+* ({}^{E}T_G) or ({}^{T}T_G) is the fixed but initially unknown checkerboard mounting transformation.
+
+The program must use one convention throughout all matrix calculations, saved files and TF publication.
+
+## Explanation
+
+A large fraction of incorrect hand-eye calibration results are caused by reversing one transformation.
+
+The calibration problem is based on the following relationship when the end-effector frame is used:
+
+[
+{}^{B}T_E(i),{}^{E}T_G
+======================
+
+{}^{B}T_C,{}^{C}T_G(i)
+]
+
+For every sample (i):
+
+* The left side locates the checkerboard through the robot.
+* The right side locates the checkerboard through the camera.
+
+Both expressions describe the same physical checkerboard pose in the robot base frame.
+
+---
+
+# 5. Selection of the robot moving frame
+
+## Implementation steps
+
+Support both robot pose topics as configurable inputs:
+
+* `/cartesian_position/pose/end_effector`
+* `/cartesian_position/pose/tooltip`
+
+Use only one of them as the robot moving frame in a single calibration run.
+
+The recommended default is:
+
+* Use the end-effector topic when the checkerboard is attached to the robot flange, end-effector housing or a bracket rigidly connected to the end-effector.
+* Use the tooltip topic when the checkerboard is mounted on the ultrasound tool or another structure whose reference frame is specifically represented by the tooltip pose.
+
+Do not combine end-effector poses and tooltip poses in the same calibration dataset.
+
+Before calibration, record both topics while moving the robot and verify that the relative transformation between the end-effector and tooltip remains constant:
+
+[
+{}^{E}T_T(i)
+============
+
+\left({}^{B}T_E(i)\right)^{-1}
+{}^{B}T_T(i)
+]
+
+Calculate this transformation over multiple robot poses.
+
+Its translation and rotation should remain approximately constant.
+
+## Explanation
+
+The checkerboard does not need to be mounted exactly at the origin of the selected robot frame.
+
+It only needs to remain rigidly fixed relative to that frame during the complete calibration.
+
+If the end-effector-to-tooltip relationship is constant, either frame can mathematically be used. However, the frame most directly associated with the checkerboard mounting should be selected to reduce uncertainty and simplify later interpretation.
+
+---
+
+# 6. Verification of the robot pose topics
+
+## Implementation steps
+
+Before developing the calibration logic, inspect the ROS message type of both pose topics.
+
+Determine whether each topic uses:
+
+* A stamped pose message containing a header and frame ID.
+* An unstamped pose message.
+* Another custom message containing position and orientation.
+
+For each topic, verify:
+
+1. The position units.
+2. The orientation representation.
+3. The reference coordinate frame.
+4. Whether a timestamp is available.
+5. Whether the pose represents base-to-tool or tool-to-base.
+6. Whether the quaternion order is (x,y,z,w).
+7. Whether the quaternion is normalized.
+8. Whether the topic continues updating while the robot is stationary.
+9. Whether the pose remains available in robot teaching mode.
+
+The expected interpretation should be:
+
+[
+{}^{B}T_E
+]
+
+for the end-effector topic and:
+
+[
+{}^{B}T_T
+]
+
+for the tooltip topic.
+
+Perform controlled movements to verify this interpretation:
+
+* Move the robot in a known positive base-frame direction.
+* Confirm that the corresponding position component increases.
+* Rotate the selected robot frame about one axis.
+* Confirm that the reported orientation changes consistently.
+* Return to the original pose.
+* Confirm that the pose approximately returns to its initial value.
+
+## Explanation
+
+The topic names alone do not guarantee the transformation direction or reference frame.
+
+A pose message normally describes the pose of an object frame relative to a reference frame, but custom robot drivers may use different conventions.
+
+This must be verified experimentally before collecting calibration samples.
+
+---
+
+# 7. Robot pose-to-TF adapter
+
+## Implementation steps
+
+Create a ROS node that subscribes to the selected robot pose topic and publishes a TF transformation.
+
+The TF parent frame must be the robot base frame.
+
+The TF child frame must be either:
+
+* The calibration end-effector frame, or
+* The calibration tooltip frame.
+
+The adapter must:
+
+* Convert the incoming position to metres if necessary.
+* Normalize the incoming quaternion.
+* Reject poses containing invalid numerical values.
+* Reject quaternions with nearly zero norm.
+* preserve the original timestamp when one is available.
+* Use the ROS reception time only when the source message has no timestamp.
+* Publish continuously at the incoming pose rate.
+* Avoid changing the transformation direction.
+* Use configurable parent and child frame names.
+* Log the source topic, units and selected transformation convention at startup.
+
+The node should also monitor:
+
+* Pose age.
+* Update frequency.
+* Position discontinuities.
+* Orientation discontinuities.
+* Invalid quaternions.
+* Missing messages.
+
+## Explanation
+
+For the normal interpretation of the robot topic, the adapter publishes:
+
+[
+B \rightarrow E
+]
+
+or:
+
+[
+B \rightarrow T
+]
+
+The translation and quaternion should be copied into TF only after units, frame direction and orientation convention have been verified.
+
+---
+
+# 8. Checkerboard definition
+
+## Implementation steps
+
+Treat the checkerboard as having:
+
+* 12 inner corners along its first grid direction.
+* 9 inner corners along its second grid direction.
+* 13 mm spacing between adjacent inner corners.
+
+Convert the pitch to metres:
+
+[
+s = 0.013\ \text{m}
+]
+
+The board therefore contains:
+
+[
+12 \times 9 = 108
+]
+
+detectable inner corners.
+
+The three-dimensional checkerboard model must contain 108 points.
+
+Define the checkerboard plane as:
+
+[
+Z_G = 0
+]
+
+Use the following checkerboard coordinate convention:
+
+* The first detected inner corner is the origin.
+* The checkerboard X-axis follows the 12-corner direction.
+* The checkerboard Y-axis follows the 9-corner direction.
+* The checkerboard Z-axis is perpendicular to the board.
+* Adjacent points are separated by 0.013 m.
+
+The checkerboard dimensions must be configurable.
+
+Before calibration, manually verify whether “12 × 9” refers to inner corners or physical squares.
+
+If the physical board contains 12 × 9 squares rather than 12 × 9 inner corners, the detector must instead be configured for 11 × 8 inner corners.
+
+## Explanation
+
+OpenCV checkerboard dimensions refer to inner corner intersections rather than the number of printed black-and-white squares.
+
+An incorrect interpretation of 12 × 9 will cause checkerboard detection or pose estimation to fail.
+
+The pitch affects the estimated checkerboard translation. It must therefore be measured accurately and expressed in metres.
+
+---
+
+# 9. Physical checkerboard mounting
+
+## Implementation steps
+
+Mount the checkerboard rigidly on the robot.
+
+The mounting must satisfy the following conditions:
+
+* The board is flat.
+* The board is attached to a rigid backing plate.
+* The board cannot slide or rotate during calibration.
+* The mounting bracket has no noticeable flexibility.
+* The board surface is not glossy.
+* The complete checkerboard can be seen by the D455 through a wide range of robot orientations.
+* The board does not collide with the robot, camera or environment.
+* The board does not block required robot joints.
+
+After mounting, mark the bracket position so that accidental movement can be detected.
+
+Do not touch or remount the checkerboard after sample acquisition begins.
+
+## Explanation
+
+The checkerboard-to-end-effector transformation does not need to be measured.
+
+Hand-eye calibration eliminates this unknown fixed transformation.
+
+However, the transformation must remain constant throughout all samples. Any board movement invalidates the dataset.
+
+---
+
+# 10. D455 color-camera input
+
+## Implementation steps
+
+Use the following camera inputs:
+
+* Color image: `/camera/color/image_raw`
+* Color camera information: `/camera/color/camera_info`
+
+Read the actual color optical frame name from the `CameraInfo` message header.
+
+Do not assume the frame is always named `camera_color_optical_frame`, because a namespace or camera prefix may modify it.
+
+Use the exact optical frame published by the active D455 node as frame (C).
+
+At startup, verify:
+
+* The color image is available.
+* `CameraInfo` is available.
+* Image and `CameraInfo` resolutions match.
+* The intrinsic matrix is valid.
+* The distortion coefficients are available.
+* The frame ID is nonempty.
+* The selected resolution is the same resolution used during intrinsic validation.
+* The camera is mechanically fixed.
+
+Do not use the depth image for checkerboard pose estimation.
+
+## Explanation
+
+The required result is the transformation between the robot base and the camera coordinate frame in which visual measurements are produced.
+
+Because checkerboard detection is performed in the color image, the calibration must use the D455 color optical frame.
+
+---
+
+# 11. Checkerboard detection
+
+## Implementation steps
+
+Create a checkerboard detection node that subscribes to the raw D455 color image and corresponding camera information.
+
+For every image:
+
+1. Convert the image to grayscale.
+2. Search for the complete 12 × 9 inner-corner pattern.
+3. Reject the frame if all 108 corners are not detected.
+4. Refine the corner coordinates to subpixel precision.
+5. Verify that the refined corner count is exactly 108.
+6. Verify that the complete board lies inside the image.
+7. Verify that corners are not excessively close to the image boundary.
+8. Evaluate image blur.
+9. Evaluate overexposure and underexposure.
+10. Reject images with unstable or ambiguous corners.
+11. Retain the detected corner order exactly as used to construct the checkerboard three-dimensional points.
+
+The live visualisation should show:
+
+* Detected corners.
+* The first checkerboard corner.
+* The checkerboard X and Y directions.
+* Detection status.
+* Image-quality status.
+* Estimated reprojection error.
+* Current checkerboard distance.
+* Whether the pose is stable enough to sample.
+
+## Explanation
+
+Subpixel corner refinement is necessary because the hand-eye calibration depends on the checkerboard pose estimated from these image points.
+
+A small pixel error can create a noticeable orientation error, particularly when the checkerboard appears small or nearly front-facing.
+
+---
+
+# 12. Checkerboard pose estimation
+
+## Implementation steps
+
+For each valid checkerboard detection, estimate the checkerboard pose using:
+
+* The 108 checkerboard three-dimensional points.
+* The 108 subpixel image points.
+* The D455 color-camera intrinsic matrix.
+* The D455 color-camera distortion coefficients.
+* A mature iterative Perspective-n-Point method available in OpenCV 3.x.
+
+The estimated pose must transform checkerboard coordinates into color-camera coordinates:
+
+[
+P_C = {}^{C}T_G P_G
+]
+
+The resulting checkerboard pose is therefore:
+
+[
+{}^{C}T_G
+]
+
+Validate every pose estimate before publishing it.
+
+Reject the pose if:
+
+* Pose estimation reports failure.
+* The checkerboard lies behind the camera.
+* The checkerboard distance is physically implausible.
+* Reprojection error is excessive.
+* The estimated pose changes abruptly while the robot is stationary.
+* The estimated rotation is not a valid rotation.
+* The board is too close to the image boundary.
+* The board is too small in the image.
+
+## Explanation
+
+Perspective-n-Point estimates the pose of a known three-dimensional object relative to the camera.
+
+The returned object-to-camera transformation must be published directly as:
+
+[
+C \rightarrow G
+]
+
+Do not invert it before publishing unless the pose-estimation implementation explicitly returns the opposite direction.
+
+---
+
+# 13. Checkerboard pose-to-TF publication
+
+## Implementation steps
+
+Publish the checkerboard pose as a TF transformation with:
+
+* Parent frame: D455 color optical frame.
+* Child frame: checkerboard frame.
+* Transformation: ({}^{C}T_G).
+
+Use the timestamp of the source color image.
+
+Do not use the current wall-clock time when the image timestamp is available.
+
+The checkerboard frame name must remain unchanged during the calibration.
+
+Publish the TF only when:
+
+* The complete checkerboard is detected.
+* Pose estimation succeeds.
+* Reprojection error passes the configured threshold.
+* Image quality is acceptable.
+
+When detection fails, do not continue publishing an old checkerboard pose as if it were current.
+
+## Explanation
+
+`easy_handeye` expects a tracking-system origin frame and a tracked-marker frame.
+
+For this project:
+
+* Tracking-system origin: D455 color optical frame.
+* Tracking marker: checkerboard frame.
+
+---
+
+# 14. Reprojection quality check
+
+## Implementation steps
+
+For each estimated checkerboard pose:
+
+1. Project the known 108 checkerboard points back into the image.
+2. Compare projected points with detected subpixel corners.
+3. Calculate the Euclidean pixel error for every corner.
+4. Calculate:
+
+   * Mean error.
+   * Median error.
+   * Root-mean-square error.
+   * 95th-percentile error.
+   * Maximum error.
+5. Reject observations with abnormally high errors.
+6. Save the error statistics with every calibration sample.
+
+Use a conservative initial acceptance threshold such as:
+
+* Preferred checkerboard pose RMSE: below approximately 0.5 pixels.
+* Usable checkerboard pose RMSE: below approximately 0.8 pixels.
+* Reject or manually inspect observations above approximately 1.0 pixel.
+
+These are project-level engineering thresholds rather than D455 manufacturer specifications.
+
+## Explanation
+
+The hand-eye algorithm assumes that every checkerboard pose is valid.
+
+One poor visual pose can affect the estimated camera-to-base transformation.
+
+Reprojection error is the primary quality measurement for each visual observation.
+
+---
+
+# 15. Temporal matching and stationary sampling
+
+## Implementation steps
+
+Use a stop-and-sample procedure rather than sampling while the robot is moving.
+
+For every sample:
+
+1. Move the robot to the intended calibration pose.
+2. Stop all robot motion.
+3. Wait until mechanical vibration has settled.
+4. Verify that the robot pose has remained stable over a short time window.
+5. Verify that the checkerboard pose has remained stable over a short time window.
+6. Confirm that the complete checkerboard is visible.
+7. Confirm that reprojection error is acceptable.
+8. Capture the robot pose and checkerboard pose.
+9. Save both transformations as one calibration sample.
+10. Move to the next pose only after the sample has been accepted.
+
+The program should define pose stability using configurable thresholds.
+
+A practical starting point is:
+
+* Robot translation variation below approximately 0.2–0.5 mm.
+* Robot rotation variation below approximately 0.05–0.1 degrees.
+* Checkerboard translation variation below approximately 0.5–1.0 mm.
+* Checkerboard rotation variation below approximately 0.1–0.2 degrees.
+
+The program should evaluate stability over several consecutive measurements rather than using only one message.
+
+## Explanation
+
+Stopping the robot before each sample makes precise message synchronization less critical.
+
+This is the simplest reliable approach for ROS Kinetic, particularly when one robot topic may not contain a hardware-synchronized timestamp.
+
+Sampling during motion can create a false relationship between robot and camera poses because the image and robot messages may describe different physical instants.
+
+---
+
+# 16. Sample recording
+
+## Implementation steps
+
+Each accepted calibration sample must contain:
+
+* Sample index.
+* Color image timestamp.
+* Robot pose timestamp.
+* Selected robot pose topic.
+* Selected robot frame.
+* ({}^{B}T_E) or ({}^{B}T_T).
+* ({}^{C}T_G).
+* Checkerboard reprojection statistics.
+* Checkerboard image centre.
+* Checkerboard image coverage.
+* Checkerboard distance.
+* Checkerboard orientation.
+* Robot stability statistics.
+* Visual pose stability statistics.
+* Original image.
+* Annotated checkerboard image.
+* Acceptance status.
+* Rejection reason when applicable.
+
+The program must permit:
+
+* Adding a sample.
+* Removing an individual sample.
+* Clearing all samples.
+* Recomputing calibration after sample removal.
+* Saving the complete sample dataset.
+
+## Explanation
+
+Saving the original observations makes it possible to diagnose a poor result without repeating the entire experiment.
+
+It also allows individual outliers to be removed without discarding the full dataset.
+
+---
+
+# 17. Robot pose selection strategy
+
+## Implementation steps
+
+Collect approximately 25–35 accepted samples.
+
+Do not collect many nearly identical poses.
+
+The sample set must include substantial rotation about all three robot-frame axes.
+
+Organise the poses into the following groups.
+
+### Initial poses
+
+Collect several poses with the board approximately facing the camera.
+
+Use different positions and moderate distances.
+
+### Horizontal-tilt poses
+
+Rotate the board in both horizontal directions.
+
+Include small, medium and relatively large tilts.
+
+### Vertical-tilt poses
+
+Rotate the board upward and downward.
+
+Include both directions.
+
+### In-plane rotation poses
+
+Rotate the checkerboard clockwise and counterclockwise in the image.
+
+### Combined rotations
+
+Use poses containing rotation about two or three axes simultaneously.
+
+### Distance variation
+
+Include moderate changes in camera-to-board distance while maintaining clear corner detection.
+
+The board must remain completely visible in all accepted poses.
+
+`easy_handeye` recommends maximizing rotation between poses, rotating around different axes, using redundant poses and keeping the target reasonably close to the camera. Its documentation notes that large rotations, potentially approaching 90 degrees when physically possible, improve observability.
+
+## Explanation
+
+Pure translation does not sufficiently constrain the rotational part of hand-eye calibration.
+
+A dataset containing only front-facing checkerboard images or only small rotations is poorly conditioned.
+
+Rotation diversity is more important than collecting a very large number of samples.
+
+---
+
+# 18. Practical pose limits
+
+## Implementation steps
+
+Do not force 90-degree checkerboard rotations when they cause:
+
+* The board to leave the image.
+* Severe perspective compression.
+* Unstable corner detection.
+* Robot singularities.
+* Collision risk.
+* Cable tension.
+* Mechanical vibration.
+
+For this setup, begin with approximately:
+
+* 15–30 degree rotations about each direction.
+* Several 30–45 degree rotations when visibility remains good.
+* A limited number of larger rotations when safe and detectable.
+
+Reject poses where the checkerboard becomes too oblique for stable subpixel corner detection.
+
+## Explanation
+
+Large robot rotations improve calibration only when the visual checkerboard poses remain accurate.
+
+An extreme rotation with poor corner localisation can be worse than a moderate, accurately observed rotation.
+
+---
+
+# 19. Duplicate-sample rejection
+
+## Implementation steps
+
+Before accepting a new sample, compare it with all existing samples.
+
+Reject or warn about the new sample when both:
+
+* Robot translation difference is very small.
+* Robot rotation difference is very small.
+
+Use configurable initial duplicate thresholds, such as:
+
+* Translation difference below 10–20 mm.
+* Rotation difference below 3–5 degrees.
+
+Also evaluate visual-pose diversity.
+
+Display a warning when most samples are concentrated in a narrow orientation range.
+
+## Explanation
+
+Twenty nearly identical poses do not provide the same information as twenty geometrically diverse poses.
+
+Duplicate rejection helps the operator build a well-conditioned dataset.
+
+---
+
+# 20. `easy_handeye` configuration
+
+## Implementation steps
+
+Use `easy_handeye` in eye-on-base mode.
+
+The configuration must specify:
+
+* Eye-on-hand: false.
+* Robot base frame: the verified robot base TF frame.
+* Robot effector frame: either the calibration end-effector frame or calibration tooltip frame.
+* Tracking base frame: the D455 color optical frame.
+* Tracking marker frame: the checkerboard frame.
+* Freehand robot movement: enabled.
+* A unique calibration namespace.
+
+Do not rely on MoveIt for automatic calibration movements.
+
+The robot will be moved using the laboratory’s existing control method, and samples will be taken only after the robot is stationary.
+
+`easy_handeye` expects TF inputs, provides interactive sample acquisition, computes the eye-on-base result and saves the result to a YAML file. It also has documented compatibility with ROS Kinetic.
+
+## Explanation
+
+The robot topics are converted to TF by the robot pose adapter.
+
+The checkerboard detector publishes the second required TF.
+
+`easy_handeye` then samples:
+
+[
+{}^{B}T_E(i)
+]
+
+or:
+
+[
+{}^{B}T_T(i)
+]
+
+together with:
+
+[
+{}^{C}T_G(i)
+]
+
+and estimates:
+
+[
+{}^{B}T_C
+]
+
+---
+
+# 21. Calibration algorithm
+
+## Implementation steps
+
+Use the Tsai–Lenz method as the primary calibration algorithm.
+
+Do not implement a new hand-eye solver for the first version of this system.
+
+When the installed `easy_handeye` version provides multiple algorithms, optionally calculate the result using Park or Horaud as a consistency check.
+
+The primary saved result must still come from one explicitly selected algorithm.
+
+Record:
+
+* Algorithm name.
+* Software version.
+* Number of samples.
+* Samples included.
+* Samples excluded.
+* Resulting translation.
+* Resulting quaternion.
+* Calibration timestamp.
+
+## Explanation
+
+Tsai–Lenz is a standard, mature hand-eye calibration method and is the reference method used by `easy_handeye`.
+
+Different algorithms should produce broadly similar results when the dataset is accurate and geometrically diverse.
+
+Large disagreement between algorithms usually indicates a dataset, convention or observability problem rather than a need to average the solutions.
+
+---
+
+# 22. Initial result inspection
+
+## Implementation steps
+
+After computing the calibration, inspect the estimated:
+
+[
+{}^{B}T_C
+]
+
+Check the following:
+
+* Translation magnitude is physically plausible.
+* Translation direction is consistent with the camera’s physical location.
+* Rotation is a valid orthonormal rotation.
+* Quaternion norm is approximately one.
+* No value is NaN or infinite.
+* Camera optical axes appear plausible in the robot base frame.
+* Repeating the computation without changing the samples gives the same result.
+
+Visualise the robot, camera and checkerboard frames in RViz.
+
+Confirm that:
+
+* The camera appears at its approximate physical location.
+* The camera optical axis points toward the robot workspace.
+* The reconstructed checkerboard pose is near the real checkerboard.
+* Frame axes do not appear mirrored or reversed.
+
+## Explanation
+
+A calibration algorithm can return a numerical result even when one transformation has been inverted incorrectly.
+
+Physical inspection in RViz is an effective way to detect major direction or frame-assignment errors.
+
+---
+
+# 23. Calibration validation using checkerboard consistency
+
+## Implementation steps
+
+Do not validate the calibration only by observing whether the result appears plausible.
+
+Use independent validation poses that were not used in the calibration solution.
+
+Collect at least 8–12 holdout poses.
+
+For every holdout pose, calculate the checkerboard mounting transformation using the end-effector version:
+
+[
+{}^{E}T_G(i)
+============
+
+\left({}^{B}T_E(i)\right)^{-1}
+{}^{B}T_C
+{}^{C}T_G(i)
+]
+
+If the tooltip was used:
+
+[
+{}^{T}T_G(i)
+============
+
+\left({}^{B}T_T(i)\right)^{-1}
+{}^{B}T_C
+{}^{C}T_G(i)
+]
+
+Because the checkerboard is rigidly mounted, these calculated transformations should remain constant across all poses.
+
+Calculate:
+
+* Mean checkerboard mounting translation.
+* Translation error for every sample.
+* Translation root-mean-square error.
+* Maximum translation error.
+* Mean checkerboard mounting rotation.
+* Rotation error for every sample.
+* Rotation root-mean-square error.
+* Maximum rotation error.
+
+## Explanation
+
+This validation evaluates the complete chain:
+
+* Robot pose.
+* D455 intrinsics.
+* Checkerboard corner detection.
+* Checkerboard pose estimation.
+* Time matching.
+* Hand-eye calibration.
+
+A correct calibration should make the inferred checkerboard-to-robot mounting transformation nearly identical at every robot pose.
+
+---
+
+# 24. Rotation error calculation
+
+## Implementation steps
+
+Calculate rotational consistency using relative rotations rather than Euler-angle subtraction.
+
+For each validation sample, compare its inferred checkerboard mounting rotation with the mean mounting rotation.
+
+Calculate the relative rotation:
+
+[
+R_{\mathrm{error}}
+==================
+
+R_{\mathrm{mean}}^{-1}R_i
+]
+
+Convert this relative rotation to a single angular error.
+
+Report the result in degrees.
+
+Do not calculate rotation error by subtracting roll, pitch and yaw values independently.
+
+## Explanation
+
+Euler angles contain wrapping and singularity problems.
+
+A relative rotation angle provides a coordinate-independent measurement of rotational disagreement.
+
+---
+
+# 25. Robot-vision loop consistency
+
+## Implementation steps
+
+Estimate the mean fixed checkerboard mounting transformation from the validation observations.
+
+For each pose, calculate the checkerboard pose in the robot base frame using two independent chains.
+
+Using the robot:
+
+[
+{}^{B}T_{G,\mathrm{robot}}(i)
+=============================
+
+{}^{B}T_E(i)
+{}^{E}T_G
+]
+
+or:
+
+[
+{}^{B}T_{G,\mathrm{robot}}(i)
+=============================
+
+{}^{B}T_T(i)
+{}^{T}T_G
+]
+
+Using the camera:
+
+[
+{}^{B}T_{G,\mathrm{vision}}(i)
+==============================
+
+{}^{B}T_C
+{}^{C}T_G(i)
+]
+
+Compare the two checkerboard poses.
+
+Report:
+
+* Translation difference.
+* Rotation difference.
+* Mean error.
+* Median error.
+* Root-mean-square error.
+* Maximum error.
+* Error versus checkerboard distance.
+* Error versus checkerboard orientation.
+
+## Explanation
+
+Both chains should locate the same physical checkerboard in the robot base frame.
+
+This test directly evaluates whether the resulting camera-to-base transformation is suitable for later vision-guided robot positioning.
+
+---
+
+# 26. Recommended engineering acceptance criteria
+
+## Implementation steps
+
+Use the following as initial project-level criteria.
+
+These are not manufacturer specifications.
+
+### Pass
+
+Classify the calibration as Pass when:
+
+* At least 20–25 geometrically diverse calibration samples are used.
+* At least 8 independent holdout poses are validated.
+* The checkerboard remains rigidly mounted.
+* Checkerboard pose reprojection error is generally below 0.8 pixels.
+* Holdout translation consistency is approximately 2–3 mm or better.
+* Holdout rotation consistency is approximately 0.5 degrees or better.
+* No strong relationship exists between error and robot orientation.
+* No strong relationship exists between error and checkerboard location in the image.
+* Repeating the calibration produces a similar camera pose.
+
+### Warning
+
+Classify the result as Warning when:
+
+* Pose diversity is limited.
+* Several samples have reprojection error close to 1 pixel.
+* Translation consistency is approximately 3–5 mm.
+* Rotation consistency is approximately 0.5–1.0 degrees.
+* Different calibration algorithms disagree moderately.
+* The result changes noticeably when several samples are removed.
+* One subset of robot orientations performs worse.
+
+### Fail
+
+Classify the result as Fail when:
+
+* The result is physically implausible.
+* Translation consistency is repeatedly worse than approximately 5 mm.
+* Rotation consistency is repeatedly worse than approximately 1 degree.
+* Residual errors show a strong systematic pattern.
+* The calibration changes greatly between repeated datasets.
+* Robot and tooltip poses are inconsistent.
+* TF directions are uncertain.
+* The board moved during acquisition.
+* Timestamp mismatch is suspected.
+* Many checkerboard poses have high reprojection error.
+
+## Explanation
+
+Hand-eye accuracy depends on the robot pose accuracy, checkerboard quality, camera intrinsics, image resolution, sample geometry and temporal alignment.
+
+The final requirement should ultimately be based on the positioning accuracy needed for the ultrasound probe.
+
+---
+
+# 27. Outlier analysis
+
+## Implementation steps
+
+After the first calibration:
+
+1. Evaluate every sample using the inferred fixed checkerboard mounting transformation.
+2. Rank samples by translation and rotation inconsistency.
+3. Inspect the worst samples visually.
+4. Check their reprojection errors.
+5. Check robot stability.
+6. Check timestamp differences.
+7. Check whether the board was near an image boundary.
+8. Remove a sample only when there is a clear technical reason.
+9. Recompute the calibration.
+10. Record which samples were removed and why.
+
+Do not repeatedly remove samples merely to minimise the reported error.
+
+## Explanation
+
+Outlier removal must be based on observable measurement problems.
+
+Removing valid but inconvenient poses can produce an unrealistically optimistic and poorly generalised result.
+
+---
+
+# 28. Repeatability test
+
+## Implementation steps
+
+Perform at least two independent calibration runs.
+
+For the second run:
+
+* Restart the relevant ROS nodes.
+* Keep the camera and checkerboard mounting unchanged.
+* Use a different order of robot poses.
+* Collect a new dataset.
+* Recompute the calibration independently.
+
+Compare the two estimates of:
+
+[
+{}^{B}T_C
+]
+
+Calculate:
+
+* Difference in camera translation.
+* Difference in camera rotation.
+* Difference in holdout validation error.
+
+A practical initial repeatability target is:
+
+* Camera translation difference below approximately 3–5 mm.
+* Camera rotation difference below approximately 0.5–1.0 degrees.
+
+## Explanation
+
+Repeatability is more important than achieving an unusually low error in one calibration run.
+
+A large difference between independent runs indicates an unstable board, poor pose diversity, timing problems or transformation convention errors.
+
+---
+
+# 29. Comparison of end-effector and tooltip calibration
+
+## Implementation steps
+
+After the primary calibration is complete, an optional diagnostic run may use the other robot pose topic.
+
+For example:
+
+* Primary calibration using the end-effector topic.
+* Diagnostic calibration using the tooltip topic.
+
+Use the same camera frame and checkerboard observations, but do not mix the robot frames in one dataset.
+
+The two estimated camera-to-base transformations should be similar because the end-effector-to-tooltip relationship is expected to be fixed.
+
+Compare:
+
+* Camera translation difference.
+* Camera rotation difference.
+* Validation residuals.
+
+If the results differ significantly, investigate:
+
+* Incorrect interpretation of one pose topic.
+* Nonconstant end-effector-to-tooltip transformation.
+* Different timestamps.
+* Quaternion ordering.
+* Units.
+* Transformation direction.
+* Tooltip compensation that changes with robot configuration.
+
+## Explanation
+
+This comparison is not required for the primary calibration result.
+
+It is a diagnostic that uses the two available pose topics to identify robot-pose interpretation problems.
+
+---
+
+# 30. Saving the result
+
+## Implementation steps
+
+Save the final calibration in a dedicated YAML file and a human-readable report.
+
+Store:
+
+* Robot base frame.
+* Selected robot moving frame.
+* D455 color optical frame.
+* Checkerboard frame.
+* Eye-on-base configuration.
+* Camera translation.
+* Camera quaternion.
+* Full 4 × 4 homogeneous transformation.
+* Inverse transformation.
+* Calibration algorithm.
+* Number of samples.
+* Checkerboard dimensions.
+* Checkerboard pitch.
+* Image resolution.
+* Camera serial number when available.
+* Calibration date.
+* Software versions.
+* Validation metrics.
+* Repeatability metrics.
+* List of rejected samples.
+
+Clearly label the transformation direction:
+
+[
+{}^{B}T_C
+]
+
+Also save its inverse:
+
+[
+{}^{C}T_B
+=========
+
+\left({}^{B}T_C\right)^{-1}
+]
+
+Do not label both matrices simply as “camera extrinsic.”
+
+## Explanation
+
+Saving both directions is convenient, but every stored matrix must be clearly identified.
+
+Ambiguous naming can cause the correct calibration to be used in the wrong direction later.
+
+---
+
+# 31. Publishing the final TF
+
+## Implementation steps
+
+During normal system operation, publish the saved calibration as a static TF:
+
+* Parent frame: robot base frame.
+* Child frame: D455 color optical frame.
+* Transformation: ({}^{B}T_C).
+
+The TF should therefore appear as:
+
+[
+B \rightarrow C
+]
+
+Use the result publisher provided by `easy_handeye`, or a dedicated static calibration publisher that loads the saved result.
+
+Do not publish both:
+
+[
+B \rightarrow C
+]
+
+and:
+
+[
+C \rightarrow B
+]
+
+as separate TF edges.
+
+Do not publish a second competing transform between the same robot and camera frames.
+
+## Explanation
+
+A ROS TF tree must not contain conflicting parent relationships.
+
+The inverse transformation can always be obtained automatically from TF.
+
+---
+
+# 32. Final validation in normal operation
+
+## Implementation steps
+
+After publishing the calibration:
+
+1. Detect the checkerboard in the D455 color image.
+2. Estimate ({}^{C}T_G).
+3. Transform it into the robot base frame:
+
+[
+{}^{B}T_G
+=========
+
+{}^{B}T_C
+{}^{C}T_G
+]
+
+4. Move the robot through several validation poses.
+5. Observe the checkerboard pose in RViz.
+6. Confirm that the reconstructed checkerboard remains attached to the moving robot frame.
+7. Confirm that its relative position to the selected robot frame remains constant.
+8. Verify that the result remains stable after restarting ROS nodes.
+9. Verify that the correct calibration namespace and YAML file are loaded.
+
+## Explanation
+
+A correct calibration makes the camera-observed checkerboard follow the same motion as the robot-attached checkerboard.
+
+If the reconstructed board appears to move relative to the end-effector while the physical mounting is fixed, the calibration, timing or pose conventions are incorrect.
+
+---
+
+# 33. Conditions requiring recalibration
+
+## Implementation steps
+
+Repeat the eye-to-hand calibration when:
+
+* The D455 is moved.
+* The D455 mounting bracket is loosened.
+* The robot base is moved.
+* The camera tripod or support is moved.
+* The camera experiences an impact.
+* The checkerboard mount changes during calibration.
+* The selected robot frame definition changes.
+* The robot tool calibration changes in a way that affects the selected frame.
+* The D455 color resolution changes and the new camera model is not validated.
+* Validation error becomes significantly worse.
+
+Do not recalibrate merely because the robot is restarted or powered off, provided the physical camera-to-base relationship has not changed.
+
+## Explanation
+
+The extrinsic calibration represents a physical rigid transformation.
+
+It remains valid only while the camera and robot base maintain the same relative position.
+
+---
+
+# 34. Required software outputs
+
+The completed system must produce:
+
+1. A robot pose-to-TF adapter.
+2. A checkerboard detector.
+3. A checkerboard pose publisher.
+4. A visual reprojection-error display.
+5. A sample-stability monitor.
+6. An eye-on-base `easy_handeye` configuration.
+7. A calibration dataset recorder.
+8. A holdout validation tool.
+9. A result comparison report.
+10. A static calibration publisher.
+11. An RViz configuration showing all relevant frames.
+
+The system must display the following frames:
+
+* Robot base.
+* End-effector.
+* Tooltip.
+* D455 color optical frame.
+* Checkerboard.
+
+---
+
+# 35. Final implementation sequence
+
+Implement and test the system in this order:
+
+1. Verify the exact message types of both robot pose topics.
+2. Determine their units, reference frames and transformation directions.
+3. Create the robot pose-to-TF adapter.
+4. Verify the end-effector and tooltip TFs in RViz.
+5. Verify that the end-effector-to-tooltip transform remains constant.
+6. Start the D455 color stream.
+7. Read and verify the color-camera information.
+8. Implement 12 × 9 checkerboard detection.
+9. Confirm whether 12 × 9 represents inner corners.
+10. Use a pitch of 0.013 m.
+11. Implement subpixel corner refinement.
+12. Implement checkerboard pose estimation.
+13. Implement reprojection-error calculation.
+14. Publish the color-optical-frame-to-checkerboard TF.
+15. Verify both required TF chains.
+16. Configure `easy_handeye` for eye-on-base calibration.
+17. Select either the end-effector or tooltip as the robot moving frame.
+18. Collect 25–35 stable and geometrically diverse samples.
+19. Compute the Tsai–Lenz calibration.
+20. Inspect the result physically in RViz.
+21. Collect 8–12 independent holdout poses.
+22. Evaluate checkerboard mounting consistency.
+23. Remove only clearly defective samples.
+24. Repeat the complete calibration independently.
+25. Compare the repeated results.
+26. Save the final ({}^{B}T_C) transformation.
+27. Publish it as robot-base-to-color-optical-frame TF.
+28. Perform final robot–vision loop validation.

@@ -1,0 +1,24 @@
+<launch>
+  <!-- Path to the YAML file holding every configurable parameter
+       (checkerboard geometry, topics, thresholds; see config/default.yaml). -->
+  <arg name="config_file" default="$(find intrinsic_validation)/config/default.yaml"/>
+
+  <!-- Set to true to also bring up the D455 color+depth stream. Leave false
+       if the camera is already running elsewhere (e.g. via
+       initial_location_ws/src/fast_launch/realsense.launch). -->
+  <arg name="launch_camera" default="false"/>
+
+  <include if="$(arg launch_camera)" file="$(find realsense2_camera)/launch/rs_camera.launch">
+    <arg name="enable_color" value="true"/>
+    <arg name="enable_depth" value="false"/>
+    <arg name="color_width" value="640"/>
+    <arg name="color_height" value="480"/>
+    <arg name="color_fps" value="30"/>
+  </include>
+
+  <!-- Read-only: this node never publishes to, or reconfigures, the D455 driver. -->
+  <node name="intrinsic_validation_node" pkg="intrinsic_validation"
+        type="validate_intrinsics_node.py" output="screen">
+    <param name="config_file" value="$(arg config_file)"/>
+  </node>
+</launch>

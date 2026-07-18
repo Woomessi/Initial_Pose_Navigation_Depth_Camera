@@ -1,0 +1,8 @@
+prefix=/home/wu/Documents/project/ROS/initial_location_ws/install
+
+Name: extrinsic_calibration
+Description: Description of extrinsic_calibration
+Version: 0.1.0
+Cflags: 
+Libs: -L${prefix}/lib 
+Requires: 

@@ -1,0 +1,8 @@
+prefix=/home/wu/Documents/project/ROS/initial_location_ws/devel
+
+Name: neck_target_pose_computation
+Description: Description of neck_target_pose_computation
+Version: 0.0.0
+Cflags: 
+Libs: -L${prefix}/lib 
+Requires: roscpp std_msgs geometry_msgs sensor_msgs pcl_conversions tf2_ros lwr_controllers

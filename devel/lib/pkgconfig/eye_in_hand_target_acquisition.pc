@@ -1,0 +1,8 @@
+prefix=/home/wu/Documents/project/ROS/initial_location_ws/devel
+
+Name: eye_in_hand_target_acquisition
+Description: Description of eye_in_hand_target_acquisition
+Version: 0.0.0
+Cflags: 
+Libs: -L${prefix}/lib 
+Requires: roscpp std_srvs geometry_msgs lwr_controllers

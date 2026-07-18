@@ -1,0 +1,58 @@
+# Default configuration for intrinsic_validation.
+# Every value here overrides the built-in default in src/intrinsic_validation/config.py.
+# Nothing in the pipeline is hard-coded: edit this file (or pass -~config_file
+# pointing at a copy) instead of touching the Python modules.
+
+ros:
+  color_image_topic: /camera/color/image_raw
+  color_info_topic: /camera/color/camera_info
+
+checkerboard:
+  # Number of INNER corners (not squares!). A 9x6 inner-corner board has
+  # 10x7 black/white squares.
+  inner_corners_x: 12
+  inner_corners_y: 9
+  # Measure this with a ruler/calliper -- do not trust the nominal print size.
+  square_size_m: 0.013
+  frame_id: checkerboard
+  min_board_coverage_fraction: 0.05
+  min_corner_margin_px: 10.0
+
+acquisition:
+  min_accepted_images: 30
+  max_accepted_images: 40
+  min_translation_diff_m: 0.05
+  min_rotation_diff_deg: 8.0
+
+image_quality:
+  blur_laplacian_var_min: 60.0
+  underexposed_mean_max: 40.0
+  overexposed_mean_min: 215.0
+  saturated_pixel_fraction_max: 0.05
+  max_sane_rmse_px: 50.0
+
+coverage_grid:
+  cols: 5
+  rows: 4
+
+distance_buckets_m: [0.3, 0.6, 0.9]
+tilt_buckets_deg: [15.0, 35.0]
+board_size_buckets_fraction: [0.10, 0.25]
+
+acceptance_criteria:
+  pass_rmse_px: 0.8
+  pass_p95_px: 1.5
+  pass_per_image_rmse_px: 1.0
+  warn_rmse_px: 1.2
+  fail_rmse_px: 1.2
+  fail_per_image_rmse_px: 1.5
+
+independent_calibration:
+  enabled: true
+  train_fraction: 0.75
+  holdout_improvement_small_pct: 10.0
+  holdout_improvement_significant_pct: 25.0
+  min_images_required: 8
+
+output:
+  base_directory: "~/intrinsic_validation_sessions"

@@ -1,0 +1,91 @@
+# Configuration for neck_target_pose_computation_node (Module 2).
+# All values below are the node's defaults; override any of them here or on
+# the command line / in the launch file. Units: metres and radians unless
+# noted otherwise.
+
+# ── Frame and input parameters (module2.txt 29.1) ───────────────────────
+# Must match Module 1's base_frame_id exactly (verified live: "lwr_base_link").
+base_frame_id: "lwr_base_link"
+frozen_cloud_topic: "/neck_point_cloud_frozen"
+frozen_camera_pose_topic: "/realsense_pose_in_base"
+clicked_point_topic: "/clicked_point"
+
+# ── Tool transform parameters (module2.txt 29.2) ─────────────────────────
+# E_T_P (flange -> probe TCP) is fixed in form: identity rotation, pure
+# translation along the flange's local +Z axis. This was confirmed directly
+# by the user -- only the scalar length is left configurable, since it
+# depends on whichever probe+connector is currently mounted (it is not a
+# fixed property of the robot, unlike Module 1's hand-eye calibration).
+# There is no verified default -- MEASURE the actual probe+connector length
+# for your current setup and set it here before trusting the flange-pose
+# output (/target_end_effector_pose_candidate).
+probe_tool_length_m: 0.075
+# Only the spec's documented default convention is implemented (see README
+# section 21 discussion) -- the node refuses to start with any other value.
+probe_long_axis: "+Y"
+probe_beam_axis: "+Z"
+
+# ── Live probe-tip TF frame (probe_tip_tf_broadcaster node) ──────────────
+# Publishes a static TF frame at (0,0,probe_tool_length_m) from the real
+# flange link, so you can see live in RViz where the probe tip currently
+# is -- NOT the URDF's separate tool/tool_ee/tcp chain (see README), and
+# always in sync with probe_tool_length_m above since both nodes load this
+# same file. flange_link_id must be the real URDF link matching
+# /lwr/tip (verified live on this machine: "lwr_7_link").
+flange_link_id: "lwr_7_link"
+probe_tip_frame_id: "probe_tip"
+
+# ── Click association parameters (module2.txt 29.3) ─────────────────────
+maximum_snap_distance: 0.015          # 15 mm, within the recommended 10-20 mm
+reference_centroid_radius: 0.010      # 10 mm, within the recommended 5-15 mm
+minimum_reference_neighbour_count: 5
+minimum_head_foot_distance: 0.01      # 120 mm, within the recommended 100-150 mm
+# Not given an explicit recommended range by the spec; placeholder upper
+# bound to catch a click landing on an unrelated surface. Tune experimentally.
+maximum_head_foot_distance: 0.5
+
+# ── Local surface parameters (module2.txt 29.4) ──────────────────────────
+local_surface_radius: 0.03            # 30 mm, within the recommended 20-40 mm
+minimum_local_point_count: 50         # within the recommended 30-100 points
+maximum_plane_rms_error: 0.01        # 3 mm, within the recommended 2-5 mm
+# Placeholder -- the spec gives no explicit recommended range for this one;
+# tune from observed RealSense noise and neck curvature (see README).
+maximum_target_projection_distance: 0.01
+# Relative eigenvalue-separation ratio: reject if (lambda1-lambda0) <=
+# minimum_eigenvalue_separation * lambda2. Placeholder; tune experimentally.
+minimum_eigenvalue_separation: 0.01
+
+# ── Direction and rotation parameters (module2.txt 29.5) ─────────────────
+# Minimum |tangent-plane projection| of the normalized head-to-foot
+# direction (unitless, since h_hat is a unit vector). Placeholder.
+minimum_tangent_projection_norm: 0.2
+orthogonality_tolerance: 0.01
+rotation_determinant_tolerance: 0.01
+
+# ── Target position parameter (module2.txt 29.6) ─────────────────────────
+safe_offset: 0.075   # metres; reduce to 0.10 or 0.05 after verifying directions
+
+# ── Additional parameters (not in the literal module2.txt section 29 list,
+#    added for defensive validation; documented here for completeness) ────
+minimum_cloud_point_count: 200
+
+# ── Reset / undo / status topics ─────────────────────────────────────────
+reset_topic: "/neck_target_selection/reset"
+undo_topic: "/neck_target_selection/undo"
+state_topic: "/neck_target_pose/state"
+result_topic: "/neck_target_pose/result"
+publish_local_patch: true
+local_patch_topic: "/target_local_surface_patch"
+
+# ── Robot target publication ─────────────────────────────────────────────
+# Once a candidate flange pose passes all validation, it is converted to
+# lwr_controllers/PoseRPY (ZYX convention) and held pending an explicit
+# confirm on confirm_topic (std_msgs/Empty). On confirm it is published,
+# exactly once, to robot_target_topic for ultrasound_traj_cartesian_node to
+# execute. This is a lightweight single-step gate, not a separate node.
+confirm_topic: "/neck_target_pose/confirm"
+robot_target_topic: "/ee_cartesian_target"
+current_end_effector_pose_topic: "/cartesian_position/pose/end_effector"
+block_publication_near_gimbal_lock: true
+gimbal_lock_epsilon: 0.001
+euler_roundtrip_tolerance: 0.001

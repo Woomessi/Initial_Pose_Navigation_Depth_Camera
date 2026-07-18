@@ -1,0 +1,32 @@
+<launch>
+  <!-- Sections 22-26, 32: independent holdout validation and final
+       robot-vision loop check, using an ALREADY-SAVED calibration. -->
+  <arg name="config_file" default="$(find extrinsic_calibration)/config/default.yaml"/>
+  <arg name="calibration_file" doc="path to extrinsic_calibration_result.yaml"/>
+  <arg name="robot_moving_frame" default="end_effector"/>
+  <arg name="show_debug_window" default="false"/>
+  <arg name="publish_calibration" default="true" doc="also publish B_T_C so the reconstructed checkerboard can be watched in RViz (section 32)"/>
+
+  <include file="$(find extrinsic_calibration)/launch/pose_to_tf.launch">
+    <arg name="config_file" value="$(arg config_file)"/>
+    <arg name="which" value="$(arg robot_moving_frame)"/>
+  </include>
+
+  <include file="$(find extrinsic_calibration)/launch/checkerboard_detector.launch">
+    <arg name="config_file" value="$(arg config_file)"/>
+    <arg name="show_debug_window" value="$(arg show_debug_window)"/>
+  </include>
+
+  <include if="$(arg publish_calibration)" file="$(find extrinsic_calibration)/launch/publish_calibration.launch">
+    <arg name="calibration_file" value="$(arg calibration_file)"/>
+  </include>
+
+  <!-- holdout_validation_node.py is interactive (it waits for ENTER at
+       each holdout pose) and is deliberately NOT started here - roslaunch
+       does not forward a usable stdin to its children. Once this launch
+       file is up, run it in its own terminal:
+
+         rosrun extrinsic_calibration holdout_validation_node.py \
+             _config_file:=$(arg config_file) \
+             _calibration_file:=$(arg calibration_file) -->
+</launch>

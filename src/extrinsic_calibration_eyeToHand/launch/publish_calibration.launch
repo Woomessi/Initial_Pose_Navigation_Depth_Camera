@@ -1,0 +1,14 @@
+<launch>
+  <!-- Section 31: publishes the saved B_T_C as the ONLY static TF edge
+       between the robot base frame and the D455 color optical frame.
+
+       Do not run this alongside calibrate_eye_on_base.launch's
+       publish_dummy TF, and do not run easy_handeye's own publish.launch
+       at the same time - exactly one node may publish this edge. -->
+  <arg name="calibration_file" doc="path to extrinsic_calibration_result.yaml written by finalize_calibration.py"/>
+
+  <node name="static_calibration_publisher_node" pkg="extrinsic_calibration"
+        type="static_calibration_publisher_node.py" output="screen">
+    <param name="calibration_file" value="$(arg calibration_file)"/>
+  </node>
+</launch>

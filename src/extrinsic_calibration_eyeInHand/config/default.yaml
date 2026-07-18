@@ -1,0 +1,88 @@
+# Default configuration for extrinsic_calibration_eyeInHand.
+# Every value here overrides the built-in default in
+# src/extrinsic_calibration_eyeInHand/config.py. Nothing in the pipeline is
+# hard-coded: edit this file (or pass a copy via the config_file launch arg)
+# instead of touching the Python modules.
+
+ros:
+  color_image_topic: /camera/color/image_raw
+  color_info_topic: /camera/color/camera_info
+  end_effector_pose_topic: /cartesian_position/pose/end_effector
+  tooltip_pose_topic: /cartesian_position/pose/tooltip
+
+frames:
+  robot_base_frame: base_link
+  end_effector_frame: calib_end_effector
+  tooltip_frame: calib_tooltip
+  # Rigidly mounted on a FIXED external stand (tripod/wall/table), NOT on
+  # the robot -- see extrinsic_val_eyeInHand.txt section 9.
+  checkerboard_frame: checkerboard
+
+# 'end_effector' or 'tooltip' -- selects which robot frame the D455 is
+# rigidly mounted to for THIS calibration run (section 5); this becomes the
+# hand frame H in the calibration result H_T_C. Never mix the two in one
+# dataset.
+robot_moving_frame: end_effector
+
+checkerboard:
+  # Number of INNER corners (not squares!). Verify manually before use --
+  # if the physical board has 12x9 squares, this must be 11x8 (section 8).
+  inner_corners_x: 12
+  inner_corners_y: 9
+  # Measure with calipers; do not trust the nominal print size.
+  square_size_m: 0.013
+  min_board_coverage_fraction: 0.05
+  min_corner_margin_px: 10.0
+
+image_quality:
+  blur_laplacian_var_min: 60.0
+  underexposed_mean_max: 40.0
+  overexposed_mean_min: 215.0
+  saturated_pixel_fraction_max: 0.05
+
+reprojection:
+  preferred_rmse_px: 0.5
+  usable_rmse_px: 0.8
+  reject_rmse_px: 1.0
+
+pose_adapter:
+  position_unit: m   # 'm' or 'mm' -- unit of the raw robot pose topics
+  max_pose_age_s: 0.5
+  min_quaternion_norm: 0.5
+  discontinuity_translation_m: 0.05
+  discontinuity_rotation_deg: 15.0
+  min_publish_rate_hz: 5.0
+
+stability:
+  window_size: 10
+  robot_translation_thresh_m: 0.0005     # 0.5 mm
+  robot_rotation_thresh_deg: 0.1
+  visual_translation_thresh_m: 0.001     # 1.0 mm
+  visual_rotation_thresh_deg: 0.2
+  settle_time_s: 1.0
+
+duplicate_rejection:
+  translation_thresh_m: 0.015
+  rotation_thresh_deg: 4.0
+
+acquisition:
+  min_samples: 25
+  max_samples: 35
+
+holdout:
+  min_holdout_samples: 8
+
+acceptance_criteria:
+  pass_translation_mm: 3.0
+  pass_rotation_deg: 0.5
+  warn_translation_mm: 5.0
+  warn_rotation_deg: 1.0
+  pass_reprojection_rmse_px: 0.8
+
+repeatability:
+  translation_thresh_mm: 5.0
+  rotation_thresh_deg: 1.0
+
+output:
+  base_directory: "~/extrinsic_calibration_eye_in_hand_sessions"
+  easy_handeye_namespace_prefix: easy_handeye

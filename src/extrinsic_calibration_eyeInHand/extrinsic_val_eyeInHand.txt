@@ -1,0 +1,729 @@
+# Eye-in-Hand Extrinsic Calibration Specification
+
+## 1. System configuration
+
+The implementation must target the following system:
+
+* Ubuntu 16.04
+* ROS Kinetic
+* ROS1
+* Intel RealSense D455
+* RealSense ROS1 wrapper
+* OpenCV 3.x
+* `easy_handeye`
+* A 12 × 9 checkerboard
+* Checkerboard pitch: 13 mm
+* Robot end-effector pose topic: `/cartesian_position/pose/end_effector`
+* Robot tooltip pose topic: `/cartesian_position/pose/tooltip`
+
+The RealSense ROS1 wrapper supports ROS Kinetic and publishes the D455 color image and camera information through `/camera/color/image_raw` and `/camera/color/camera_info`.
+
+Use the color camera for checkerboard detection. Depth data is not required for hand-eye calibration.
+
+---
+
+# 2. Calibration objective
+
+## Implementation requirement
+
+The program must estimate the fixed transformation between the robot's selected moving frame and the D455 color optical frame.
+
+Define:
+
+* (B): robot base frame
+* (E): robot end-effector frame
+* (T): robot tooltip frame
+* (H): the robot "hand" frame actually used for this calibration run -- either (E) or (T), whichever the D455 is rigidly mounted to (section 5)
+* (C): D455 color optical frame
+* (G): checkerboard frame
+
+The required calibration result is:
+
+[
+{}^{H}T_{C}
+]
+
+This transformation converts a three-dimensional point expressed in the D455 color optical frame into the selected robot hand frame:
+
+[
+P_H = {}^{H}T_C P_C
+]
+
+This is an eye-in-hand configuration because:
+
+* The D455 is rigidly mounted on the robot, at or near the end-effector/tooltip.
+* The camera moves with the robot.
+* The checkerboard is rigidly attached to a FIXED external stand, tripod, wall or table -- outside the robot.
+* The robot moves the camera through different poses around the stationary checkerboard.
+
+In `easy_handeye`, this configuration is called **eye-on-hand** (or **eye-in-hand**), selected with `eye_on_hand: true`. The package supports this configuration, obtains robot and tracking poses from TF, computes the calibration, saves it, and can later publish the result as a TF transform attached to the moving hand frame.
+
+---
+
+# 3. Recommended calibration architecture
+
+## Implementation steps
+
+Create the following logical components:
+
+1. RealSense color-camera node.
+2. Robot pose-to-TF adapter.
+3. Checkerboard detection and pose-estimation node.
+4. Calibration sample-quality monitor.
+5. `easy_handeye` eye-on-hand calibrator.
+6. Calibration validation node.
+7. Calibration-result publisher.
+
+The resulting TF relationships during calibration must be:
+
+[
+B \rightarrow E
+]
+
+or, when the tooltip is selected:
+
+[
+B \rightarrow T
+]
+
+and:
+
+[
+C \rightarrow G
+]
+
+Both of these are time-varying: (B \rightarrow H) changes as the robot moves the camera, and (C \rightarrow G) changes because the camera's viewpoint of the stationary checkerboard changes as the robot moves -- even though the checkerboard itself never physically moves.
+
+The calibration software will use these time-varying transformations to estimate the fixed relationship:
+
+[
+H \rightarrow C
+]
+
+## Explanation
+
+`easy_handeye` expects its robot and visual tracking inputs as TF transformations, not as arbitrary ROS pose topics. Therefore, the robot pose topics must first be converted into correctly directed TF transformations, exactly as in the eye-to-hand case -- the pose-to-TF adapter does not change between configurations.
+
+The checkerboard detector must similarly convert the estimated checkerboard pose into a TF transformation from the D455 color optical frame to the checkerboard frame. This also does not change between configurations: the camera is always the frame that "looks at" the board and publishes (C \rightarrow G), regardless of which physical object is actually moving.
+
+---
+
+# 4. Coordinate-frame convention
+
+## Implementation steps
+
+Use the following internal notation consistently:
+
+[
+{}^{A}T_B
+]
+
+means the pose of frame (B), expressed in frame (A). It transforms coordinates from frame (B) to frame (A):
+
+[
+P_A = {}^{A}T_B P_B
+]
+
+Therefore:
+
+* ({}^{B}T_E) is the end-effector pose expressed in the robot base frame.
+* ({}^{B}T_T) is the tooltip pose expressed in the robot base frame.
+* ({}^{B}T_H) is whichever of the above was selected as the moving hand frame for this run.
+* ({}^{C}T_G) is the checkerboard pose expressed in the color camera frame.
+* ({}^{H}T_C) is the required camera extrinsic calibration (camera pose expressed in the hand frame).
+* ({}^{B}T_G) is the fixed but initially unknown pose of the stationary checkerboard in the robot base frame.
+
+The program must use one convention throughout all matrix calculations, saved files and TF publication.
+
+## Explanation
+
+A large fraction of incorrect hand-eye calibration results are caused by reversing one transformation.
+
+The calibration problem is based on the following relationship, for every sample (i):
+
+[
+{}^{B}T_H(i),{}^{H}T_C,{}^{C}T_G(i)
+===================================
+
+{}^{B}T_G
+]
+
+* The left side locates the checkerboard through the robot and the (unknown) camera mount.
+* The right side is constant because the checkerboard is rigidly fixed in the world/base frame.
+
+This is the classic (AX = XB)-style eye-in-hand relationship. It is the mirror image of the eye-to-hand case: there, the *checkerboard* moved with the robot and the *camera* stayed fixed relative to the base; here, the *camera* moves with the robot and the *checkerboard* stays fixed relative to the base.
+
+---
+
+# 5. Selection of the robot moving/hand frame
+
+## Implementation steps
+
+Support both robot pose topics as configurable inputs:
+
+* `/cartesian_position/pose/end_effector`
+* `/cartesian_position/pose/tooltip`
+
+Use only one of them as the robot hand frame in a single calibration run.
+
+The recommended default is:
+
+* Use the end-effector topic when the D455 is attached to the robot flange, end-effector housing, or a bracket rigidly connected to the end-effector.
+* Use the tooltip topic when the D455 is mounted on the ultrasound tool or another structure whose reference frame is specifically represented by the tooltip pose.
+
+Do not combine end-effector poses and tooltip poses in the same calibration dataset.
+
+Before calibration, record both topics while moving the robot and verify that the relative transformation between the end-effector and tooltip remains constant:
+
+[
+{}^{E}T_T(i)
+============
+
+\left({}^{B}T_E(i)\right)^{-1}
+{}^{B}T_T(i)
+]
+
+Calculate this transformation over multiple robot poses. Its translation and rotation should remain approximately constant. This check is identical to the eye-to-hand case and uses the same tool.
+
+## Explanation
+
+The D455 does not need to be mounted exactly at the origin of the selected robot frame. It only needs to remain rigidly fixed relative to that frame during the complete calibration.
+
+If the end-effector-to-tooltip relationship is constant, either frame can mathematically be used. However, the frame most directly associated with the camera mounting should be selected to reduce uncertainty and simplify later interpretation.
+
+---
+
+# 6. Verification of the robot pose topics
+
+## Implementation steps
+
+Identical to the eye-to-hand procedure: before developing calibration logic, inspect the ROS message type of both pose topics, verify units, orientation representation, reference frame, timestamp availability, direction, quaternion order/normalization, update behaviour while stationary, and availability in teaching mode. Perform the same controlled-movement checks.
+
+## Explanation
+
+The topic names alone do not guarantee the transformation direction or reference frame. This must be verified experimentally before collecting calibration samples, regardless of which hand-eye configuration is being calibrated.
+
+---
+
+# 7. Robot pose-to-TF adapter
+
+## Implementation steps
+
+Unchanged from the eye-to-hand case. Create a ROS node that subscribes to the selected robot pose topic and publishes ({}^{B}T_E) or ({}^{B}T_T) as a TF transform, parent = robot base frame, child = the calibration end-effector/tooltip frame, with unit conversion, quaternion normalization/validation, timestamp preservation, and discontinuity/rate monitoring.
+
+## Explanation
+
+The robot pose topics describe the robot's own kinematics and do not know or care whether a camera or a checkerboard is mounted on the resulting frame. The adapter is therefore identical in both configurations.
+
+---
+
+# 8. Checkerboard definition
+
+## Implementation steps
+
+Identical geometry to the eye-to-hand case: 12 × 9 inner corners, 13 mm pitch (0.013 m), (Z_G = 0) plane, origin at the first detected corner, X along the 12-corner direction, Y along the 9-corner direction. Verify manually whether "12 × 9" means inner corners or squares before use.
+
+## Explanation
+
+The checkerboard's own geometric model does not depend on whether it is mounted on the robot or on a fixed stand.
+
+---
+
+# 9. Physical checkerboard and camera mounting
+
+## Implementation steps
+
+Mount the D455 rigidly on the robot:
+
+* The camera housing is fixed to the flange, end-effector housing, or tool bracket.
+* The mount has no noticeable flexibility.
+* Cabling does not induce stress or vibration on the mount as the robot moves.
+
+Mount the checkerboard rigidly on a FIXED external stand:
+
+* The stand does not move, tip, or vibrate during calibration.
+* The board is flat, on a rigid backing plate, and does not slide or rotate.
+* The board surface is not glossy.
+* The board remains visible to the D455 through a wide range of robot poses reachable without collision.
+* The board does not block required robot joints and the robot cannot collide with the stand, board or camera through the intended pose set.
+
+After mounting both, mark the checkerboard-stand position and the camera-mount position so accidental movement of either can be detected.
+
+Do not touch or remount the checkerboard, its stand, or the camera after sample acquisition begins.
+
+## Explanation
+
+The camera-to-hand transformation ({}^{H}T_C) does not need to be measured -- hand-eye calibration eliminates this unknown fixed transformation, exactly as the checkerboard-to-hand transformation did in the eye-to-hand case. However, BOTH the camera mount and the checkerboard stand must remain rigidly fixed throughout all samples; movement of either invalidates the dataset.
+
+---
+
+# 10. D455 color-camera input
+
+## Implementation steps
+
+Identical to the eye-to-hand case: use `/camera/color/image_raw` and `/camera/color/camera_info`, read the actual color optical frame name from the `CameraInfo` header rather than assuming `camera_color_optical_frame`, verify resolution/intrinsics/distortion/frame-id validity at startup, and never use the depth image for pose estimation.
+
+## Explanation
+
+The required result is the transformation between the robot hand frame and the coordinate frame in which visual measurements are produced, regardless of whether the camera itself is fixed (eye-to-hand) or moving (eye-in-hand).
+
+---
+
+# 11. Checkerboard detection
+
+## Implementation steps
+
+Identical to the eye-to-hand case: full 12 × 9 pattern search, exact 108-corner requirement, subpixel refinement, boundary/margin checks, blur/exposure evaluation, and the same live visualisation (detected corners, origin, X/Y directions, detection/quality status, reprojection error, distance, sampling readiness).
+
+## Explanation
+
+Detection does not depend on which physical object is moving; only the interpretation of the resulting pose does (sections 2, 4).
+
+---
+
+# 12. Checkerboard pose estimation
+
+## Implementation steps
+
+Identical to the eye-to-hand case: estimate ({}^{C}T_G) with iterative PnP using the 108 object/image point correspondences and the D455 intrinsics/distortion, and validate/reject per the same criteria (PnP failure, board behind camera, implausible distance, excessive reprojection error, abrupt change while stationary, invalid rotation, boundary/size problems).
+
+## Explanation
+
+The camera always estimates the checkerboard's pose relative to ITSELF, ({}^{C}T_G), whether or not the camera is the object that is physically moving.
+
+---
+
+# 13. Checkerboard pose-to-TF publication
+
+## Implementation steps
+
+Identical to the eye-to-hand case: publish TF parent = D455 color optical frame, child = checkerboard frame, transformation ({}^{C}T_G), using the source image timestamp, only for accepted detections, with no stale pose held over on failure.
+
+## Explanation
+
+For this project:
+
+* Tracking-system origin (the moving sensor): D455 color optical frame.
+* Tracking marker (the fixed target): checkerboard frame.
+
+This mapping of roles -- camera as tracker, checkerboard as marker -- is exactly what `easy_handeye`'s `tracking_base_frame` / `tracking_marker_frame` arguments expect in EITHER configuration; only the `eye_on_hand` flag changes how they are combined with the robot samples (section 20).
+
+---
+
+# 14. Reprojection quality check
+
+## Implementation steps
+
+Identical to the eye-to-hand case: per-corner Euclidean reprojection error, mean/median/RMSE/p95/max statistics, three-tier acceptance ladder (preferred ≤ 0.5 px, usable ≤ 0.8 px, reject > 1.0 px), saved with every sample.
+
+## Explanation
+
+Reprojection error is the primary per-observation visual quality measurement in both configurations.
+
+---
+
+# 15. Temporal matching and stationary sampling
+
+## Implementation steps
+
+Identical stop-and-sample procedure to the eye-to-hand case: move to a pose, stop completely, wait for vibration to settle, verify robot pose stability AND checkerboard pose stability over a window of consecutive measurements, confirm full-board visibility and acceptable reprojection error, then capture both transformations as one sample.
+
+## Explanation
+
+Because the D455 is now mounted on the moving robot, robot vibration is more likely to also shake the camera itself (not just the arm) -- stopping completely before sampling is, if anything, more important here than in the eye-to-hand case.
+
+---
+
+# 16. Sample recording
+
+## Implementation steps
+
+Identical to the eye-to-hand case. Each accepted sample stores: index, image/robot timestamps, selected pose topic/frame, ({}^{B}T_H), ({}^{C}T_G), reprojection statistics, image centre/coverage, checkerboard distance/orientation, robot/visual stability statistics, original and annotated images, and acceptance/rejection status. Support add/remove/clear/recompute/save.
+
+## Explanation
+
+Saving raw observations makes it possible to diagnose a poor result, or remove individual outliers, without repeating the physical experiment -- unchanged by which configuration is used.
+
+---
+
+# 17. Robot pose selection strategy
+
+## Implementation steps
+
+Collect approximately 25-35 accepted samples by moving the ROBOT (carrying the camera) through a geometrically diverse set of viewpoints of the stationary checkerboard:
+
+### Initial poses
+
+Several poses with the board approximately centred and front-facing in the image, at moderate distance.
+
+### Horizontal/vertical-tilt poses
+
+Move the camera so the board is viewed from both horizontal directions and from above/below, in small, medium and relatively large tilts.
+
+### In-plane rotation poses
+
+Rotate the camera (via robot wrist motion) clockwise and counterclockwise about the viewing axis.
+
+### Combined rotations
+
+Poses combining rotation about two or three axes simultaneously.
+
+### Distance variation
+
+Moderate changes in camera-to-board distance while corners remain reliably detectable.
+
+The board must remain completely visible in all accepted poses. `easy_handeye` recommends maximizing rotation between poses, rotating around different axes, using redundant poses, and keeping the target reasonably close to the camera; large rotations (approaching 90 degrees when physically safe) improve observability.
+
+## Explanation
+
+Pure translation of the camera around the board does not sufficiently constrain the rotational part of hand-eye calibration. Rotation diversity in the ROBOT's motion (which is what actually drives the camera's viewpoint change here) is more important than sample count, exactly as in the eye-to-hand case.
+
+---
+
+# 18. Practical pose limits
+
+## Implementation steps
+
+Identical philosophy to the eye-to-hand case: do not force 90-degree rotations that push the board out of frame, cause severe perspective compression, unstable corner detection, robot singularities, collision risk, cable tension (now including camera cabling, which moves with the robot), or vibration. Start with 15-30 degrees per axis, add 30-45 degree poses where visibility remains good, and a limited number of larger rotations when safe.
+
+## Explanation
+
+A large rotation only helps if the resulting visual observation is still accurate; an extreme, poorly-localized corner set can be worse than a moderate, well-observed one.
+
+---
+
+# 19. Duplicate-sample rejection
+
+## Implementation steps
+
+Identical to the eye-to-hand case: compare each candidate sample's ROBOT pose (({}^{B}T_H)) against all existing samples' robot poses; reject/warn when both translation and rotation differences are below the configured thresholds (defaults: 15 mm / 4 degrees). Track orientation diversity across accepted samples.
+
+## Explanation
+
+Because the camera is rigidly attached to the hand frame, robot-pose diversity is still a direct, reliable proxy for viewpoint (and therefore visual-observation) diversity, exactly as robot-pose diversity was a proxy for checkerboard-viewpoint diversity in the eye-to-hand case.
+
+---
+
+# 20. `easy_handeye` configuration
+
+## Implementation steps
+
+Use `easy_handeye` in eye-on-hand mode. The configuration must specify:
+
+* Eye-on-hand: **true**.
+* Robot base frame: the verified robot base TF frame.
+* Robot effector frame: either the calibration end-effector frame or calibration tooltip frame (the hand frame (H)).
+* Tracking base frame: the D455 color optical frame (unchanged role from the eye-to-hand case -- the camera is always the "tracking base").
+* Tracking marker frame: the checkerboard frame (unchanged role -- the checkerboard is always the "tracking marker").
+* Freehand robot movement: enabled.
+* A unique calibration namespace, distinct from any eye-on-base namespace running concurrently.
+
+Do not rely on MoveIt for automatic calibration movements; samples are taken only once the robot is stationary.
+
+## Explanation
+
+`easy_handeye` always samples ({}^{B}T_H(i)) (robot base to the configured `robot_effector_frame`) together with ({}^{C}T_G(i)) (`tracking_base_frame` to `tracking_marker_frame`) from TF, exactly as in the eye-to-hand case. Only the `eye_on_hand` flag changes how the ViSP/Tsai-Lenz backend combines these samples, and which frame the resulting transform is anchored to (`robot_effector_frame` instead of `robot_base_frame` -- see section 31).
+
+---
+
+# 21. Calibration algorithm
+
+## Implementation steps
+
+Identical to the eye-to-hand case: Tsai-Lenz as the primary algorithm via the vendored `easy_handeye` + `visp_hand2eye_calibration`; optionally cross-check with Park/Horaud when available. Record algorithm name, software version, sample counts included/excluded, resulting translation/quaternion, and calibration timestamp.
+
+## Explanation
+
+Tsai-Lenz solves the same class of (AX=XB) problem in both configurations; only the physical meaning of (A) and (B) differs (section 4).
+
+---
+
+# 22. Initial result inspection
+
+## Implementation steps
+
+After computing the calibration, inspect the estimated ({}^{H}T_C):
+
+* Translation magnitude is physically plausible for a camera mounted near the hand (typically a few centimetres, not metres).
+* Translation direction is consistent with the camera's actual mounting offset from the hand frame's origin.
+* Rotation is a valid orthonormal rotation; quaternion norm ≈ 1; no NaN/Inf.
+* The camera's optical axis, visualised in RViz relative to the hand frame, points the way the physical lens actually points (typically outward/forward from the tool).
+* Repeating the computation without changing the samples gives the same result.
+
+Visualise the robot, hand frame, camera and checkerboard frames in RViz while moving the robot, and confirm the camera frame rigidly follows the hand frame (not the base) as the robot moves, and that the reconstructed checkerboard stays near its real, stationary, physical location.
+
+## Explanation
+
+A calibration algorithm can return a numerically valid but physically wrong result if a transformation was inverted; physical inspection in RViz -- especially watching the camera frame track the moving hand rather than staying fixed to the base -- is an effective way to catch this class of error early, and is a more sensitive check here than in the eye-to-hand case precisely because the camera SHOULD visibly move with the robot.
+
+---
+
+# 23. Calibration validation using checkerboard world-consistency
+
+## Implementation steps
+
+Do not validate the calibration only by observing whether the result appears plausible. Use independent holdout poses not used in the calibration solution (at least 8-12).
+
+For every holdout pose, calculate the checkerboard's pose in the robot BASE frame:
+
+[
+{}^{B}T_G(i)
+============
+
+{}^{B}T_H(i)
+{}^{H}T_C
+{}^{C}T_G(i)
+]
+
+Because the checkerboard is rigidly fixed in the world/base frame, these calculated poses should remain constant across all holdout poses (this is the mirror image of section 23 in the eye-to-hand spec, where the CONSTANT quantity was the checkerboard's pose in the moving hand frame; here it is the checkerboard's pose in the fixed base frame).
+
+Calculate: mean checkerboard world translation/rotation, per-sample translation and rotation error against the mean, and RMSE/max summary statistics for both.
+
+## Explanation
+
+This validation evaluates the complete chain: robot pose, D455 intrinsics, checkerboard corner detection, checkerboard pose estimation, time matching, and hand-eye calibration -- a correct calibration makes the inferred WORLD-FIXED checkerboard pose nearly identical at every robot pose, since the board itself never moves.
+
+---
+
+# 24. Rotation error calculation
+
+## Implementation steps
+
+Identical to the eye-to-hand case: calculate rotational consistency using the coordinate-independent relative rotation angle (({}^{}R_{\mathrm{error}} = R_{\mathrm{mean}}^{-1}R_i)), converted to a single angle in degrees. Never subtract Euler angles.
+
+## Explanation
+
+Euler angles contain wrapping and singularity problems; a relative rotation angle gives a coordinate-independent rotational disagreement measurement, regardless of which frame ((B_T_G) here vs (E_T_G)/(T_T_G) in the eye-to-hand case) is being checked for constancy.
+
+---
+
+# 25. Robot-vision loop consistency (camera-frame check)
+
+## Implementation steps
+
+Using the mean world-fixed checkerboard pose ({}^{B}T_G_{\mathrm{mean}}}) established in section 23, predict where the checkerboard SHOULD appear in the camera frame at each holdout pose, using only the robot kinematics and the calibration result:
+
+[
+{}^{C}T_{G,\mathrm{predicted}}(i)
+==================================
+
+\left({}^{B}T_H(i),{}^{H}T_C\right)^{-1}
+{}^{B}T_G_{\mathrm{mean}}
+]
+
+Compare this against the checkerboard pose actually OBSERVED by the camera at that pose:
+
+[
+{}^{C}T_{G,\mathrm{observed}}(i)
+=================================
+
+{}^{C}T_G(i)
+]
+
+Report translation difference, rotation difference, mean/median/RMSE/max error, and error versus checkerboard distance/orientation.
+
+## Explanation
+
+This is the eye-in-hand mirror of section 25 in the eye-to-hand spec. There, both chains located the checkerboard in the BASE frame (one via robot + a constant hand-mounted board offset, one via the camera calibration); here, because the board no longer moves with the robot, the more direct and physically meaningful check is performed in the CAMERA frame instead: one chain predicts the board's appearance purely from robot kinematics plus the calibration and the known world-fixed board location, the other chain is the camera's direct visual observation. Both should describe the same physical checkerboard.
+
+---
+
+# 26. Recommended engineering acceptance criteria
+
+## Implementation steps
+
+Use the following as initial project-level criteria (not manufacturer specifications) -- numerically identical to the eye-to-hand thresholds, since they describe robot-repeatability and vision-quality budgets that do not change with the calibration direction:
+
+### Pass
+
+* At least 20-25 geometrically diverse calibration samples.
+* At least 8 independent holdout poses.
+* The camera mount and checkerboard stand both remain rigid.
+* Checkerboard pose reprojection error generally below 0.8 pixels.
+* Holdout world-consistency translation RMSE approximately 2-3 mm or better.
+* Holdout world-consistency rotation RMSE approximately 0.5 degrees or better.
+* No strong relationship between error and robot orientation or board image location.
+* Repeating the calibration produces a similar ({}^{H}T_C).
+
+### Warning
+
+* Pose diversity limited; several samples near 1 px reprojection error; translation consistency 3-5 mm; rotation consistency 0.5-1.0 degrees; algorithms disagree moderately; result changes noticeably when samples are removed; one subset of orientations performs worse.
+
+### Fail
+
+* Physically implausible result; translation consistency repeatedly worse than ~5 mm; rotation consistency repeatedly worse than ~1 degree; strong systematic residual pattern; large change between repeated datasets; robot/tooltip inconsistency; TF direction uncertainty; camera mount or checkerboard stand moved during acquisition; suspected timestamp mismatch; many high-reprojection-error observations.
+
+## Explanation
+
+The final requirement should ultimately be based on the positioning accuracy needed for the vision-guided task, same as the eye-to-hand case.
+
+---
+
+# 27. Outlier analysis
+
+## Implementation steps
+
+Identical procedure to the eye-to-hand case: evaluate every sample against the inferred world-fixed checkerboard pose, rank by translation/rotation inconsistency, inspect the worst visually, check reprojection error/robot stability/timestamps/boundary proximity, remove only for a clear technical reason, recompute, and record what was removed and why.
+
+## Explanation
+
+Outlier removal must be based on observable measurement problems, not on minimising the reported error.
+
+---
+
+# 28. Repeatability test
+
+## Implementation steps
+
+Identical to the eye-to-hand case: at least two independent runs with restarted nodes, unchanged camera/checkerboard mounting, a different pose order, and a freshly collected dataset. Compare the two ({}^{H}T_C) estimates' translation/rotation difference and holdout validation error. Practical targets: translation difference below ~3-5 mm, rotation difference below ~0.5-1.0 degrees.
+
+## Explanation
+
+Repeatability is more important than an unusually low error in a single run; a large difference between runs points at an unstable mount, poor pose diversity, timing problems, or convention errors.
+
+---
+
+# 29. Comparison of end-effector and tooltip calibration
+
+## Implementation steps
+
+Identical diagnostic to the eye-to-hand case: an optional second run using the other robot pose topic (same camera/board mounting, never mixed within one dataset). The two ({}^{H}T_C) estimates are not expected to be numerically equal (they are calibrations relative to two DIFFERENT hand frames, E and T) -- instead, cross-check them by composing each with the known/verified ({}^{E}T_T) (section 5) and confirming the two results are consistent with a single physical camera mount:
+
+[
+{}^{E}T_C \overset{?}{\approx} {}^{E}T_T \cdot {}^{T}T_C
+]
+
+If this does not hold, investigate incorrect pose-topic interpretation, a non-constant end-effector-to-tooltip transform, timestamp/quaternion/unit problems, or transformation-direction errors.
+
+## Explanation
+
+This comparison is a diagnostic, not a requirement for the primary result.
+
+---
+
+# 30. Saving the result
+
+## Implementation steps
+
+Save the final calibration in a dedicated YAML file and a human-readable report. Store: robot base frame, selected robot hand frame, D455 color optical frame, checkerboard frame, eye-on-hand configuration, camera translation/quaternion relative to the hand frame, full 4×4 homogeneous transform ({}^{H}T_C) and its inverse ({}^{C}T_H), calibration algorithm, sample count, checkerboard dimensions/pitch, image resolution, camera serial number when available, calibration date, software versions, validation metrics, repeatability metrics, and rejected samples.
+
+Clearly label the transformation direction ({}^{H}T_C) and its inverse ({}^{C}T_H) = (({}^{H}T_C)^{-1}). Do not label both matrices simply as "camera extrinsic".
+
+## Explanation
+
+Ambiguous naming can cause the correct calibration to be used in the wrong direction later -- doubly important here since, unlike the eye-to-hand case, the parent frame of the saved result is NOT the robot base, and a careless reuse of "B_T_C"-style naming would silently misdirect the transform.
+
+---
+
+# 31. Publishing the final TF
+
+## Implementation steps
+
+During normal system operation, publish the saved calibration as a static TF:
+
+* Parent frame: the robot's selected hand frame (end-effector or tooltip).
+* Child frame: D455 color optical frame.
+* Transformation: ({}^{H}T_C).
+
+The TF therefore appears as (H \rightarrow C), a STATIC edge, hanging off whatever frame the robot driver / URDF is already publishing for (B \rightarrow H) during normal operation. TF composes these automatically into a live (B \rightarrow C). This is the key structural difference from the eye-to-hand case, where the single published static edge was directly (B \rightarrow C); here (B \rightarrow C) is NOT static (the camera moves with the robot), so this package must never attempt to publish it directly -- only the truly-fixed (H \rightarrow C) edge.
+
+Use the result publisher provided by `easy_handeye`, or a dedicated static calibration publisher that loads the saved result. Do not publish a second competing transform on the same (H \rightarrow C) edge, and do not let this package publish anything on (B \rightarrow H) during normal operation -- that TF edge belongs to the robot driver.
+
+## Explanation
+
+A ROS TF tree must not contain conflicting parent relationships, and a frame must not have two independent publishers of the same edge.
+
+---
+
+# 32. Final validation in normal operation
+
+## Implementation steps
+
+After publishing the calibration:
+
+1. Detect the checkerboard (still on its fixed stand, or any other known-fixed target) in the D455 color image and estimate ({}^{C}T_G).
+2. Transform it into the robot base frame using the live TF tree: ({}^{B}T_G = {}^{B}T_H \cdot {}^{H}T_C \cdot {}^{C}T_G}).
+3. Move the robot through several validation poses while keeping the target visible.
+4. Observe the reconstructed checkerboard pose in RViz.
+5. Confirm the reconstructed checkerboard's position in the BASE frame stays constant as the robot (and camera) move -- since the physical board is stationary, any drift indicates a calibration or TF problem.
+6. Verify the result remains stable after restarting ROS nodes, and that the correct calibration namespace/YAML file is loaded.
+
+## Explanation
+
+This is the mirror image of eye-to-hand section 32: there, a correct calibration made the reconstructed board track the moving robot hand; here, a correct calibration makes the reconstructed board stay put in the base frame while the robot (and camera) move around it.
+
+---
+
+# 33. Conditions requiring recalibration
+
+## Implementation steps
+
+Repeat the eye-in-hand calibration when:
+
+* The D455 or its mount on the robot is loosened, moved, or replaced.
+* The checkerboard, its stand, or the stand's position relative to the robot base moves.
+* The robot base itself is moved.
+* The camera experiences an impact.
+* The selected robot hand frame definition changes, or the robot tool calibration changes in a way that affects it.
+* The D455 color resolution changes and the new camera model is not validated.
+* Validation error becomes significantly worse.
+
+Do not recalibrate merely because the robot is restarted or powered off, provided the physical camera-to-hand and checkerboard-to-base relationships have not changed.
+
+## Explanation
+
+The extrinsic calibration represents a physical rigid transformation between the camera and the hand frame; it remains valid only while that specific mechanical relationship is unchanged, regardless of where the robot subsequently moves.
+
+---
+
+# 34. Required software outputs
+
+The completed system must produce:
+
+1. A robot pose-to-TF adapter.
+2. A checkerboard detector.
+3. A checkerboard pose publisher.
+4. A visual reprojection-error display.
+5. A sample-stability monitor.
+6. An eye-on-hand `easy_handeye` configuration.
+7. A calibration dataset recorder.
+8. A holdout validation tool (world-fixed checkerboard consistency + camera-frame loop consistency).
+9. A result comparison report.
+10. A static calibration publisher (hand frame → camera frame).
+11. An RViz configuration showing all relevant frames.
+
+The system must display the following frames: robot base, end-effector, tooltip, D455 color optical frame, checkerboard.
+
+---
+
+# 35. Final implementation sequence
+
+1. Verify the exact message types of both robot pose topics.
+2. Determine their units, reference frames and transformation directions.
+3. Create the robot pose-to-TF adapter.
+4. Verify the end-effector and tooltip TFs in RViz.
+5. Verify that the end-effector-to-tooltip transform remains constant.
+6. Rigidly mount the D455 on the robot and the checkerboard on a fixed external stand.
+7. Start the D455 color stream.
+8. Read and verify the color-camera information.
+9. Implement 12 × 9 checkerboard detection.
+10. Confirm whether 12 × 9 represents inner corners.
+11. Use a pitch of 0.013 m.
+12. Implement subpixel corner refinement.
+13. Implement checkerboard pose estimation.
+14. Implement reprojection-error calculation.
+15. Publish the color-optical-frame-to-checkerboard TF.
+16. Verify both required TF chains.
+17. Configure `easy_handeye` for eye-on-hand calibration (`eye_on_hand: true`).
+18. Select either the end-effector or tooltip as the robot hand frame.
+19. Collect 25-35 stable and geometrically diverse samples by moving the robot around the stationary board.
+20. Compute the Tsai-Lenz calibration.
+21. Inspect the result physically in RViz, confirming the camera frame tracks the moving hand.
+22. Collect 8-12 independent holdout poses.
+23. Evaluate world-fixed checkerboard consistency and the camera-frame robot-vision loop.
+24. Remove only clearly defective samples.
+25. Repeat the complete calibration independently.
+26. Compare the repeated results.
+27. Save the final ({}^{H}T_C) transformation.
+28. Publish it as hand-frame-to-color-optical-frame TF.
+29. Perform final robot-vision loop validation, confirming the reconstructed checkerboard stays fixed in the base frame as the robot moves.
